@@ -153,7 +153,7 @@ FROM range(0, {N_TRANSACTIONS}) AS t(id)
 # MAGIC `event_time` is the event-time column; Part 2 notebook 08 replays these into Kafka/MSK.
 # COMMAND ----------
 spark.sql(f"""
-CREATE OR REPLACE TABLE session_events AS
+CREATE OR REPLACE TEMP VIEW background_session_events AS
 SELECT concat('evt_', id) AS event_id,
        concat('cust_', CAST({u('s_cust')}*{N_CUSTOMERS} AS INT)) AS customer_id,
        concat('sess_', CAST({u('s_sess')}*500000 AS INT)) AS session_id,
@@ -239,8 +239,12 @@ SELECT record_id,
        timestampadd(SECOND, -(5 + CAST({u('e_t', EK)}*540 AS INT)), ts) AS event_time
 FROM (SELECT *, explode(sequence(1, n_intent)) AS i FROM labels_ctx WHERE n_intent > 0)
 """)
+# One CREATE OR REPLACE for the whole clickstream: re-running this notebook rebuilds the same rows.
 spark.sql("""
-INSERT INTO session_events
+CREATE OR REPLACE TABLE session_events AS
+SELECT event_id, customer_id, session_id, event_type, product_category, dwell_ms, device, event_time
+FROM background_session_events
+UNION ALL
 SELECT event_id, customer_id, session_id, event_type, product_category, dwell_ms, device, event_time
 FROM label_session_events
 """)
