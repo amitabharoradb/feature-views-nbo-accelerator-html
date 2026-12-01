@@ -43,9 +43,9 @@ describe('How it works code excerpts', () => {
 
   it('builds workspace links, dropping .py for notebooks', () => {
     const config = { catalog: 'c', schema: 's', ranker_endpoint: 'r', feature_endpoint: 'f', traffic_enabled: true,
-      workspace_host: 'https://h', files_path: '/Workspace/Users/u/.bundle/b/dev/files' };
-    expect(workspaceUrl(config, 'notebooks/part1/04_train_ranker.py')).toBe('https://h/#workspace/Users/u/.bundle/b/dev/files/notebooks/part1/04_train_ranker');
-    expect(workspaceUrl(config, 'apps/x/server/stream.ts')).toBe('https://h/#workspace/Users/u/.bundle/b/dev/files/apps/x/server/stream.ts');
+      workspace_host: 'https://h', files_path: '/Workspace/Shared/demo/.bundle/b/dev/files' };
+    expect(workspaceUrl(config, 'notebooks/part1/04_train_ranker.py')).toBe('https://h/#workspace/Shared/demo/.bundle/b/dev/files/notebooks/part1/04_train_ranker');
+    expect(workspaceUrl(config, 'apps/x/server/stream.ts')).toBe('https://h/#workspace/Shared/demo/.bundle/b/dev/files/apps/x/server/stream.ts');
     expect(workspaceUrl(null, 'x')).toBe('');
   });
 });
