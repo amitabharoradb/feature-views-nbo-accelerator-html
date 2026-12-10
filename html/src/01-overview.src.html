@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NBO Explainer · 1 · Architecture &amp; Business Purpose</title>
+<!--PLAYER_CSS-->
+</head><body>
+<div id="app">
+<header>
+  <div class="brand"><i></i>Next Best Offer · Feature Views</div>
+  <div class="sub">1 · Architecture &amp; business purpose</div>
+  <nav><a class="cur" href="01-overview.html">1 · Overview</a><a href="02-part1-batch.html">2 · Part 1 Batch</a><a href="03-part2-realtime.html">3 · Part 2 Real-time</a></nav>
+</header>
+<div class="mid"><aside id="side"><div class="sideHead">Scenes</div><ol id="toc"></ol></aside><div id="stageWrap"><div id="stage">
+
+<!-- 1 HOOK -->
+<section class="scene" id="s1">
+  <div class="kicker">Databricks Solution Accelerator</div>
+  <h1>Real-time Next Best Offer</h1>
+  <p class="lede">Customer intent changes in minutes. Offers that are computed once a night miss the moment.</p>
+  <div class="cols c3" style="margin-top:20px">
+    <div class="card cue" data-s="1"><span class="tag">09:02 · mobile app</span><h3>Browses mortgages</h3><p>Opens the mortgage calculator twice, reads the fixed-rate page.</p></div>
+    <div class="card cue" data-s="2"><span class="tag">09:05 · website</span><h3>Comes back on the web</h3><p>Same customer, a different channel. A nightly batch still thinks “credit-card shopper”.</p></div>
+    <div class="card cue" data-s="3" style="border-color:var(--orange)"><span class="tag">09:05 · + seconds</span><h3>Offers re-rank</h3><p>The mortgage offer rises to the top, because fresh cross-channel behavior already reached the model.</p></div>
+  </div>
+  <div class="cue" data-s="4" style="margin-top:28px;font-size:22px;text-align:center">
+    One governed set of feature definitions → <b style="color:var(--orange)">training</b> and <b style="color:var(--green)">real-time serving</b>
+  </div>
+</section>
+
+<!-- 2 BUSINESS PURPOSE -->
+<section class="scene" id="s2">
+  <div class="kicker">Business purpose</div>
+  <h2>Rank the right banking product for each customer, right now</h2>
+  <p class="lede">A digital bank, Lakeshore Bank, offers 40 products across five categories. For every visit, the model ranks all 40.</p>
+  <div class="cols c55">
+    <div>
+      <div class="cols c3" style="gap:12px">
+        <div class="card cue pop" data-s="1"><h3>💳 Credit cards</h3></div>
+        <div class="card cue pop" data-s="1"><h3>🏦 Savings</h3></div>
+        <div class="card cue pop" data-s="1"><h3>🧾 Personal loans</h3></div>
+        <div class="card cue pop" data-s="1"><h3>🏠 Mortgages</h3></div>
+        <div class="card cue pop" data-s="1"><h3>📈 Investments</h3></div>
+        <div class="card cue pop" data-s="1" style="border-style:dashed"><h3 style="color:var(--mute)">40 offers</h3></div>
+      </div>
+      <div class="card cue" data-s="4" style="margin-top:16px"><span class="tag">Data</span><p>All data is synthetic and generated deterministically. No customer data, no PII.</p></div>
+    </div>
+    <div class="card cue" data-s="2">
+      <span class="tag">What the business gets</span>
+      <ul class="pts">
+        <li class="cue" data-s="2"><b>Relevance</b>: higher acceptance, fewer irrelevant offers</li>
+        <li class="cue" data-s="3"><b>Responsiveness</b>: the ranking changes with the customer's latest activity</li>
+        <li class="cue" data-s="3"><b>Explainability</b>: the app shows which signals matched</li>
+        <li class="cue" data-s="3"><b>Operational view</b>: serving latency, event throughput, feature freshness</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- 3 THREE SIGNALS -->
+<section class="scene" id="s3">
+  <div class="kicker">What the model knows</div>
+  <h2>Three kinds of signals, three speeds</h2>
+  <p class="lede">The ranker combines what we know about the customer over months, what they tell us now, and what they did seconds ago.</p>
+  <div class="cols c3" style="flex:none;gap:16px">
+    <div class="card cue sig" data-s="1" style="border-top:4px solid var(--blue)">
+      <span class="tag">Durable · days</span> <span class="pill b">Batch Feature Views</span><h3>Profile &amp; transactions</h3>
+      <ol class="num"><li>Loyalty tier, risk band</li><li>Annual income, tenure</li><li>30-day average balance</li><li>90-day spend, 7-day transaction count</li></ol>
+    </div>
+    <div class="card cue sig" data-s="2" style="border-top:4px solid var(--yellow)">
+      <span class="tag">Request-time · now</span> <span class="pill">Request Source</span><h3>Stated needs</h3>
+      <ol class="num"><li>Goal and credit band</li><li>Income and card spend from the product page</li><li>Offer fields (category, reward, tier)</li><li>Clicks in this web session</li></ol>
+    </div>
+    <div class="card cue sig" data-s="3" style="border-top:4px solid var(--orange)">
+      <span class="tag">Streaming · seconds</span> <span class="pill o">Streaming Feature Views</span><h3>Live behavior</h3>
+      <ol class="num"><li>Mobile-app and web events via Kafka</li><li>Clicks in the last 10 minutes</li><li>Category views in the last 10 minutes</li><li>Category views over 30 days</li></ol>
+    </div>
+  </div>
+  <svg viewBox="0 0 1170 232" style="width:100%;margin-top:14px">
+    <!-- lane 1: batch -->
+    <g class="cue" data-s="1"><rect class="box b" x="0" y="10" width="170" height="56" rx="10"/><text class="lbl" x="85" y="36" text-anchor="middle">Delta tables</text><text class="sm" x="85" y="55" text-anchor="middle">customers · transactions</text></g>
+    <g class="cue" data-s="1"><rect class="box b" x="230" y="10" width="210" height="56" rx="10"/><text class="lbl" x="335" y="36" text-anchor="middle">Batch Feature Views</text><text class="sm" x="335" y="55" text-anchor="middle">materialized on a schedule</text></g>
+    <path class="flow b cue" data-s="1" d="M170,38 L230,38"/>
+    <!-- lane 3: streaming -->
+    <g class="cue" data-s="3"><rect class="box o" x="0" y="90" width="170" height="56" rx="10"/><text class="lbl" x="85" y="116" text-anchor="middle">Kafka events</text><text class="sm" x="85" y="135" text-anchor="middle">mobile app · web</text></g>
+    <g class="cue" data-s="3"><rect class="box o" x="230" y="90" width="210" height="56" rx="10"/><text class="lbl" x="335" y="116" text-anchor="middle">Streaming Feature Views</text><text class="sm" x="335" y="135" text-anchor="middle">updated continuously</text></g>
+    <path class="flow cue" data-s="3" d="M170,118 L230,118"/>
+    <circle class="packet cue" data-s="3" r="5" fill="var(--orange)" style="offset-path:path('M170,118 L230,118');--dur:1.2s"/>
+    <!-- lane 2: request-time -->
+    <g class="cue" data-s="2"><rect class="box y" x="0" y="170" width="170" height="56" rx="10"/><text class="lbl" x="85" y="196" text-anchor="middle">App request</text><text class="sm" x="85" y="215" text-anchor="middle">sent with every call</text></g>
+    <path class="flow cue" data-s="2" style="stroke:var(--yellow)" d="M170,198 L870,198 C895,198 905,188 905,170"/>
+    <text class="sm cue" data-s="2" x="520" y="190" text-anchor="middle">request-time features go straight to the endpoint</text>
+    <!-- store, serving, result -->
+    <g class="cue" data-s="4"><rect class="box y" x="520" y="10" width="220" height="136" rx="12"/><text class="lbl" x="630" y="70" text-anchor="middle">Lakebase online store</text><text class="sm" x="630" y="92" text-anchor="middle">one store · one schema</text></g>
+    <path class="flow b cue" data-s="4" d="M440,38 L520,38"/><path class="flow cue" data-s="4" d="M440,118 L520,118"/>
+    <g class="cue" data-s="4"><rect class="box p" x="810" y="50" width="190" height="120" rx="12"/><text class="lbl" x="905" y="102" text-anchor="middle">Model Serving</text><text class="sm" x="905" y="124" text-anchor="middle">looks up by customer_id</text></g>
+    <path class="flow cue" data-s="4" d="M740,95 L810,95"/>
+    <g class="cue" data-s="4"><rect class="box g" x="1050" y="80" width="120" height="60" rx="10"/><text class="lbl" x="1110" y="107" text-anchor="middle">40 offers</text><text class="sm" x="1110" y="126" text-anchor="middle">ranked</text></g>
+    <path class="flow g cue" data-s="4" d="M1000,110 L1050,110"/>
+  </svg>
+</section>
+
+<!-- 4 ARCHITECTURE -->
+<section class="scene" id="s4">
+  <div class="kicker">Architecture</div>
+  <h2>Author once, train and serve from the same definitions</h2>
+  <svg viewBox="0 0 1170 560" style="width:100%;flex:1">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--mute)"/></marker></defs>
+    <!-- sources -->
+    <g class="cue" data-s="0"><rect class="box b" x="10" y="70" width="190" height="90" rx="12"/><text class="lbl" x="105" y="108" text-anchor="middle">Delta tables</text><text class="sm" x="105" y="132" text-anchor="middle">customers · transactions</text></g>
+    <g class="cue" data-s="3"><rect class="box o" x="10" y="380" width="190" height="90" rx="12"/><text class="lbl" x="105" y="418" text-anchor="middle">Kafka (MSK)</text><text class="sm" x="105" y="442" text-anchor="middle">session events</text></g>
+    <!-- feature views -->
+    <g class="cue" data-s="1"><rect class="box o" x="270" y="200" width="220" height="130" rx="14"/><text class="lbl" x="380" y="245" text-anchor="middle">Feature Views</text><text class="sm" x="380" y="270" text-anchor="middle">Unity Catalog · governed</text><text class="sm" x="380" y="292" text-anchor="middle">sliding · tumbling · rolling</text><text class="sm" x="380" y="312" text-anchor="middle">sawtooth · CustomUDF</text></g>
+    <!-- offline -->
+    <g class="cue" data-s="2"><rect class="box g" x="570" y="40" width="220" height="90" rx="12"/><text class="lbl" x="680" y="78" text-anchor="middle">Point-in-time training</text><text class="sm" x="680" y="102" text-anchor="middle">no future leakage</text></g>
+    <g class="cue" data-s="2"><rect class="box g" x="860" y="40" width="200" height="90" rx="12"/><text class="lbl" x="960" y="78" text-anchor="middle">LightGBM ranker</text><text class="sm" x="960" y="102" text-anchor="middle">MLflow · UC registry</text></g>
+    <!-- online -->
+    <g class="cue" data-s="3"><rect class="box y" x="570" y="380" width="220" height="90" rx="12"/><text class="lbl" x="680" y="418" text-anchor="middle">Lakebase online store</text><text class="sm" x="680" y="442" text-anchor="middle">batch + streaming tables</text></g>
+    <g class="cue" data-s="4"><rect class="box p" x="860" y="250" width="200" height="90" rx="12"/><text class="lbl" x="960" y="288" text-anchor="middle">Model Serving</text><text class="sm" x="960" y="312" text-anchor="middle">route-optimized</text></g>
+    <g class="cue" data-s="5"><rect class="box o" x="860" y="440" width="200" height="90" rx="12"/><text class="lbl" x="960" y="478" text-anchor="middle">Databricks App</text><text class="sm" x="960" y="502" text-anchor="middle">Lakeshore Bank UI</text></g>
+    <!-- wires -->
+    <path class="flow b cue" data-s="1" d="M200,115 C240,115 240,240 270,240"/>
+    <path class="flow cue" data-s="3" d="M200,425 C240,425 240,300 270,300"/>
+    <path class="flow g cue" data-s="2" d="M490,230 C530,230 530,85 570,85"/>
+    <path class="flow g cue" data-s="2" d="M790,85 L860,85"/>
+    <path class="flow cue" data-s="3" d="M490,300 C530,300 530,425 570,425"/>
+    <path class="flow cue" data-s="4" d="M790,415 C830,415 830,295 860,295"/>
+    <path class="flow g cue" data-s="4" d="M960,130 L960,250"/>
+    <path class="flow cue" data-s="5" d="M960,340 L960,440"/>
+    <circle class="packet cue" data-s="3" r="6" fill="var(--orange)" style="offset-path:path('M200,425 C240,425 240,300 270,300 L490,300 C530,300 530,425 570,425 L790,415 C830,415 830,295 860,295');--dur:4s"/>
+    <text class="sm cue" data-s="6" x="300" y="545">Same feature definitions feed training (green) and serving (orange).</text>
+      <!-- what moves along each data-flow line -->
+    <text class="fl cue" data-s="1" x="105" y="190" text-anchor="middle">customer + transaction rows</text>
+    <text class="fl cue" data-s="3" x="105" y="362" text-anchor="middle">JSON session events</text>
+    <text class="fl cue" data-s="2" x="522" y="150" text-anchor="end">feature values as of label time</text>
+    <text class="fl cue" data-s="2" x="825" y="72" text-anchor="middle">training</text>
+    <text class="fl cue" data-s="2" x="825" y="108" text-anchor="middle">set</text>
+    <text class="fl cue" data-s="3" x="522" y="378" text-anchor="end">materialized features</text>
+    <text class="fl cue" data-s="4" x="828" y="328" text-anchor="end">features by customer_ID</text><text class="fl cue" data-s="4" x="828" y="345" text-anchor="end">and offer catalog</text>
+    <text class="fl cue" data-s="4" x="972" y="195" text-anchor="start">model @prod</text>
+    <text class="fl cue" data-s="5" x="972" y="412" text-anchor="start">ranked offers</text>
+  </svg>
+</section>
+
+<!-- 5 COMPONENTS -->
+<section class="scene" id="s5">
+  <div class="kicker">Databricks components</div>
+  <h2>What each platform piece does here</h2>
+  <div class="cols c4" style="gap:12px;margin-top:10px;grid-auto-rows:1fr">
+    <div class="card cue" data-s="1"><span class="tag">Governance</span><h3>Unity Catalog</h3><p>Tables, features, models, functions and connections in one namespace, with lineage.</p></div>
+    <div class="card cue" data-s="1"><span class="tag">Features</span><h3>Feature Views</h3><p>Declarative batch and streaming features, authored once with Feature Engineering.</p></div>
+    <div class="card cue" data-s="2"><span class="tag">Orchestration</span><h3>Lakeflow Jobs</h3><p>Part 1, Part 2 and end-to-end jobs on serverless compute.</p></div>
+    <div class="card cue" data-s="2"><span class="tag">Online store</span><h3>Lakebase</h3><p>Managed Postgres holding batch and streaming feature tables for millisecond lookups.</p></div>
+    <div class="card cue" data-s="3"><span class="tag">ML lifecycle</span><h3>MLflow + UC models</h3><p>Ranker logged with feature metadata, versioned, promoted with the <code>@prod</code> alias.</p></div>
+    <div class="card cue" data-s="3"><span class="tag">Inference</span><h3>Model Serving</h3><p>Route-optimized ranking endpoints that look features up automatically.</p></div>
+    <div class="card cue" data-s="3"><span class="tag">Inference</span><h3>Feature Serving</h3><p>Returns a customer's feature profile to the app, including a CustomUDF.</p></div>
+    <div class="card cue" data-s="4"><span class="tag">Experience</span><h3>Databricks App</h3><p>React app: personalized offers, live stream, architecture walkthrough.</p></div>
+    <div class="card cue" data-s="4"><span class="tag">Analytics</span><h3>AI/BI Dashboard</h3><p>Model and feature metrics, latency results.</p></div>
+    <div class="card cue" data-s="5"><span class="tag">Deployment</span><h3>Asset Bundles</h3><p><code>databricks.yml</code> deploys jobs, app and dashboard per target.</p></div>
+    <div class="card cue" data-s="5"><span class="tag">Streaming</span><h3>UC connection</h3><p>Kafka connection + service credential for MSK, no secrets in code.</p></div>
+    <div class="card cue" data-s="5"><span class="tag">Compute</span><h3>Serverless</h3><p>Notebooks, pipelines and endpoints without clusters to manage.</p></div>
+  </div>
+</section>
+
+<!-- 6 TWO PARTS -->
+<section class="scene" id="s6">
+  <div class="kicker">How the project is organized</div>
+  <h2>Two parts, one end-to-end job</h2>
+  <div class="cols c2" style="margin-top:16px">
+    <div class="card cue left" data-s="1" style="border-top:4px solid var(--blue)">
+      <span class="tag">Part 1 · batch</span><h3>Feature Views fundamentals</h3>
+      <ul class="pts"><li>Generate synthetic banking data</li><li>Define batch Feature Views</li><li>Materialize offline + online</li><li>Train the ranker point-in-time</li><li>Deploy <code>nbo-ranker-online</code></li></ul>
+    </div>
+    <div class="card cue left" data-s="2" style="border-top:4px solid var(--orange)">
+      <span class="tag">Part 2 · real-time</span><h3>Real-time recommendations</h3>
+      <ul class="pts"><li>Kafka topic + event producer</li><li>Streaming Feature Views</li><li>Same Lakebase online store</li><li>Re-train with streaming signal</li><li>Deploy <code>nbo-ranker-realtime</code> + Feature Serving</li></ul>
+    </div>
+  </div>
+  <div class="card cue" data-s="3" style="margin-top:18px;text-align:center;font-size:18px">
+    <code>nbo_end_to_end</code> job &nbsp;=&nbsp; <span class="pill b">Part 1 job</span> → <span class="pill o">Part 2 job</span> &nbsp; · Part 2 depends on Part 1
+  </div>
+</section>
+
+<!-- 7 RECAP -->
+<section class="scene" id="s7">
+  <div class="kicker">Recap</div>
+  <h1>One definition. Two speeds. One store.</h1>
+  <div class="cols c3" style="margin-top:26px;flex:none">
+    <div class="card cue" data-s="1"><big class="stat">1</big><p>set of governed Feature Views for training and serving</p></div>
+    <div class="card cue" data-s="2"><big class="stat">3</big><p>signal types: durable, request-time, streaming</p></div>
+    <div class="card cue" data-s="3"><big class="stat">40</big><p>offers ranked per customer, per request</p></div>
+  </div>
+  <div class="cue" data-s="4" style="margin-top:34px;display:flex;gap:16px;justify-content:center">
+    <a class="card" href="02-part1-batch.html" style="text-decoration:none;color:inherit;min-width:320px"><span class="tag">Next</span><h3>2 · Part 1: Batch →</h3></a>
+    <a class="card" href="03-part2-realtime.html" style="text-decoration:none;color:inherit;min-width:320px"><span class="tag">Then</span><h3>3 · Part 2: Real-time →</h3></a>
+  </div>
+</section>
+
+</div>
+<div id="start"><div class="play"></div><h1>Architecture &amp; Business Purpose</h1><p>~4 min · narrated · Space to play/pause · ← → scenes · J −5s · L +10s · S scene list · F full screen · C captions</p></div>
+</div>
+</div>
+<footer>
+  <div id="cap"></div>
+  <div class="bar">
+    <button id="sideBtn" title="Toggle scene list (S)">☰</button><button id="prev" title="Previous scene">⏮</button><button id="play" class="main" title="Play/Pause">▶</button><button id="next" title="Next scene">⏭</button><button id="back10" title="Back 5 s (J)">↺ 5s</button><button id="fwd10" title="Forward 10 s (L)">10s ↻</button><div class="rateWrap"><button id="rate" title="Playback speed">1×</button><div id="rateMenu" class="menu" hidden><button data-r="1.5">1.5×</button><button data-r="1.25">1.25×</button><button data-r="1" class="sel">1×</button><button data-r="0.85">0.85×</button></div></div><button id="fs" title="Full screen (F)">⛶</button>
+    <div id="prog"><div class="fill"></div></div><span id="time"></span>
+    <button id="cc" title="Captions">CC</button>
+  </div>
+</footer>
+</div>
+<audio id="aud" src="__AUDIO__" preload="auto"></audio>
+<script type="application/json" id="narration">
+{
+ "scenes": [
+  {
+   "id": "s1",
+   "title": "Why real-time offers",
+   "say": [
+    "Welcome. This is the Next Best Offer solution accelerator, built on Databricks Feature Views.",
+    "Picture a bank customer at nine o'clock in the morning, browsing mortgages in the mobile app, opening the calculator twice.",
+    "Three minutes later the same customer comes back on the website. A nightly batch model still sees a credit card shopper.",
+    "With real-time features, those mobile clicks reach the model within seconds, and the mortgage offer moves to the top of their list.",
+    "The key idea of this accelerator is simple: one governed set of feature definitions powers both model training and real-time serving."
+   ]
+  },
+  {
+   "id": "s2",
+   "title": "Business purpose",
+   "say": [
+    "The business goal is to rank the right banking product for each customer, at the moment they are deciding.",
+    "Our fictional digital bank, Lakeshore Bank, has forty offers across five categories: credit cards, savings, personal loans, mortgages, and investments.",
+    "For every visit, a model scores all forty offers and returns a ranked list. Better ranking means higher acceptance and fewer irrelevant offers.",
+    "It also reacts to the customer's latest activity, explains which signals matched, and tracks serving latency and feature freshness.",
+    "All data is synthetic and deterministic. There is no customer data and no PII."
+   ]
+  },
+  {
+   "id": "s3",
+   "title": "Three kinds of signals",
+   "say": [
+    "The ranker blends three kinds of signals, each arriving at a different speed.",
+    "First, durable signals from the profile and transactions, like loyalty tier, income, and ninety day spend. These come from batch Feature Views.",
+    "Second, request-time signals the customer gives right now, like their goal and the clicks in this web session.",
+    "Third, streaming signals: cross-channel behavior flowing through Kafka, aggregated into rolling ten minute and thirty day windows.",
+    "Crucially, all of them share one feature schema and one Lakebase online store, so a single endpoint can look them all up."
+   ]
+  },
+  {
+   "id": "s4",
+   "title": "Architecture",
+   "say": [
+    "Here is the architecture. It starts with Delta tables in Unity Catalog: customers, offers, and transactions.",
+    "Feature Views declare features once, as sliding, tumbling, rolling, or sawtooth windows, or custom UDFs, all governed in Unity Catalog.",
+    "For training, they produce point-in-time correct data, so a label never sees its own future. A LightGBM ranker is trained and registered with MLflow.",
+    "For serving, the same features are materialized into a Lakebase online store: batch on a schedule, streaming continuously from Kafka.",
+    "A route-optimized Model Serving endpoint receives a customer ID and the offer catalog, looks up every feature in Lakebase, and scores all offers.",
+    "Finally, a Databricks App presents the ranked offers to the customer, and shows live metrics.",
+    "Notice that training and serving read the same definitions. That removes training and serving skew by design."
+   ]
+  },
+  {
+   "id": "s5",
+   "title": "Databricks components",
+   "say": [
+    "Let's map the Databricks components and their roles.",
+    "Unity Catalog governs every asset, and Feature Views, part of Databricks Feature Engineering, define the features.",
+    "Lakeflow Jobs orchestrate the notebooks on serverless compute. Lakebase, the managed Postgres database, is the online store.",
+    "MLflow registers the ranker in Unity Catalog. Model Serving hosts the ranking endpoints, and Feature Serving returns customer features to the app.",
+    "A Databricks App delivers the customer experience, and an AI/BI dashboard reports model and feature metrics.",
+    "Asset Bundles deploy everything, and Kafka access goes through a Unity Catalog connection and service credential, so no secrets live in code."
+   ]
+  },
+  {
+   "id": "s6",
+   "title": "Two parts",
+   "say": [
+    "The project is organized in two parts.",
+    "Part one is the batch foundation: synthetic data, batch features, offline and online stores, training, and the first ranking endpoint.",
+    "Part two adds Kafka, streaming features in the same online store, a retrained ranker, and the real-time ranking and Feature Serving endpoints.",
+    "Part two depends on part one. The end to end job runs the part one job, then the part two job, in the right order."
+   ]
+  },
+  {
+   "id": "s7",
+   "title": "Recap",
+   "say": [
+    "To recap.",
+    "One set of governed Feature Views serves both training and real-time inference.",
+    "Three signal types, durable, request-time, and streaming, meet in one Lakebase online store.",
+    "And forty offers are ranked for every customer, on every request.",
+    "Next, we go hands-on with part one, the batch pipeline, notebook by notebook."
+   ]
+  }
+ ]
+}
+</script>
+<script>window.TIMING = /*TIMING*/null;</script>
+<!--PLAYER_JS-->
+</body></html>
