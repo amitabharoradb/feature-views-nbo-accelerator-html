@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NBO Explainer · 3 · Part 2: Real-time with Kafka</title>
+<!--PLAYER_CSS-->
+</head><body>
+<div id="app">
+<header>
+  <div class="brand"><i></i>Next Best Offer · Feature Views</div>
+  <div class="sub">3 · Part 2: real-time pipeline</div>
+  <nav><a href="01-overview.html">1 · Overview</a><a href="02-part1-batch.html">2 · Part 1 Batch</a><a class="cur" href="03-part2-realtime.html">3 · Part 2 Real-time</a></nav>
+</header>
+<div class="mid"><aside id="side"><div class="sideHead">Scenes</div><ol id="toc"></ol></aside><div id="stageWrap"><div id="stage">
+
+<!-- 1 SCOPE + DAG -->
+<section class="scene" id="s1" data-map="all" data-map-seg="0:kafka,agg,lakebase,serve;1:kafka,agg,lake;2:kafka,lake;3:train,serve,fserve;4:kafka,agg">
+  <div class="kicker">Part 2 · scope</div>
+  <h2>Add live intent from Kafka, into the same online store</h2>
+  <p class="lede">Streaming Feature Views over a Kafka topic → Lakebase (same store as Part 1) → real-time ranker + Feature Serving.</p>
+  <svg viewBox="0 0 1170 340" style="width:100%">
+    <g class="cue" data-s="1"><rect class="box o" x="0" y="60" width="150" height="80" rx="12"/><text class="lbl" x="75" y="95" text-anchor="middle">kafka_topic</text><text class="sm" x="75" y="118" text-anchor="middle">08 · topic</text></g>
+    <g class="cue" data-s="1"><rect class="box o" x="175" y="60" width="170" height="80" rx="12"/><text class="lbl" x="260" y="95" text-anchor="middle">streaming_fvs</text><text class="sm" x="260" y="118" text-anchor="middle">07</text></g>
+    <g class="cue" data-s="2"><rect class="box b" x="370" y="60" width="160" height="80" rx="12"/><text class="lbl" x="450" y="95" text-anchor="middle">replay_history</text><text class="sm" x="450" y="118" text-anchor="middle">08 · replay</text></g>
+    <g class="cue" data-s="2"><rect class="box b" x="555" y="60" width="150" height="80" rx="12"/><text class="lbl" x="630" y="95" text-anchor="middle">producer</text><text class="sm" x="630" y="118" text-anchor="middle">08 · bounded</text></g>
+    <g class="cue" data-s="3"><rect class="box p" x="730" y="60" width="170" height="80" rx="12"/><text class="lbl" x="815" y="95" text-anchor="middle">realtime_serving</text><text class="sm" x="815" y="118" text-anchor="middle">09</text></g>
+    <g class="cue" data-s="3"><rect class="box p" x="960" y="10" width="210" height="70" rx="12"/><text class="lbl" x="1065" y="42" text-anchor="middle">feature_serving</text><text class="sm" x="1065" y="63" text-anchor="middle">10</text></g>
+    <g class="cue" data-s="3"><rect class="box y" x="960" y="120" width="210" height="70" rx="12"/><text class="lbl" x="1065" y="152" text-anchor="middle">latency_freshness</text><text class="sm" x="1065" y="173" text-anchor="middle">benchmark</text></g>
+    <path class="flow cue" data-s="1" d="M150,100 L175,100"/><path class="flow cue" data-s="2" d="M345,100 L370,100"/><path class="flow cue" data-s="2" d="M530,100 L555,100"/>
+    <path class="flow cue" data-s="3" d="M705,100 L730,100"/><path class="flow cue" data-s="3" d="M900,100 C930,100 930,45 960,45"/><path class="flow cue" data-s="3" d="M900,100 C930,100 930,155 960,155"/>
+    <g class="cue" data-s="4">
+      <rect class="box o" x="0" y="230" width="1170" height="96" rx="14"/>
+      <text class="lbl" x="24" y="264">Why this order? The stream starts at the latest Kafka offset.</text>
+      <text class="sm" x="24" y="290">Only events produced after the ingestion pipeline is RUNNING are captured → create the stream first, then replay history and produce events.</text>
+      <text class="sm" x="24" y="312">resources/part2_job.yml · nbo_end_to_end = Part 1 job → Part 2 job</text>
+    </g>
+  </svg>
+</section>
+
+<!-- 2 EVENT -->
+<section class="scene" id="s2" data-map="kafka">
+  <div class="kicker">The data on the wire</div>
+  <h2>One session event, topic <code>nbo-session-events</code></h2>
+  <div class="cols c55" style="margin-top:10px">
+    <pre class="code" data-hl="1:1,4;2:3;3:5;4:6-7;5:8-9">
+      key   = "cust_48213"                      # partition key = customer_id
+      value = {
+        "event_id":         "evt_9f31c2",       # dedup key
+        "customer_id":      "cust_48213",
+        "event_time":       "2026-12-09T09:02:11.482Z",
+        "event_type":       "calculator_use",
+        "product_category": "mortgage",
+        "dwell_ms":         18400,
+        "device":           "ios"
+      }
+    </pre>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="card cue" data-s="1"><span class="tag">Key</span><p>Keyed by <code>customer_id</code>, so one customer's events stay ordered within a partition. Topic: 6 partitions, replication factor 3.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">Identity</span><p><code>event_id</code> is unique and becomes the deduplication column at ingestion.</p></div>
+      <div class="card cue" data-s="3"><span class="tag">Time</span><p><code>event_time</code>, ISO-8601 with milliseconds: the timeseries column for every streaming window.</p></div>
+      <div class="card cue" data-s="4"><span class="tag">What</span><p><code>event_type</code>: page_view · product_view · calculator_use · add_to_cart · search. <code>product_category</code>: one of the 5 categories.</p></div>
+      <div class="card cue" data-s="5"><span class="tag">How</span><p><code>dwell_ms</code> 200 – 45,000 · <code>device</code>: ios · android · web.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 PRODUCERS -->
+<section class="scene" id="s3" data-map="kafka,app" data-map-seg="0:kafka;1:kafka,app;2:kafka,lake;3:kafka;4:kafka,app">
+  <div class="kicker">08_kafka_topic_and_producer.py · who writes events</div>
+  <h2>Four producer modes, plus the app</h2>
+  <div class="cols c4" style="gap:12px;flex:none">
+    <div class="card cue" data-s="1"><span class="tag">topic</span><p>Create the topic (6 partitions, RF 3). Grant the app access to the service credential.</p></div>
+    <div class="card cue" data-s="2"><span class="tag">replay</span><p>Historical label-linked events with their <b>original</b> <code>event_time</code>, so training sees streaming history.</p></div>
+    <div class="card cue" data-s="3"><span class="tag">bounded</span><p>200 k synthetic events at current time, written with the Spark Kafka sink.</p></div>
+    <div class="card cue" data-s="3"><span class="tag">continuous</span><p><code>confluent-kafka</code> producer paced to a target rate, for long demos.</p></div>
+  </div>
+  <div class="cols c55" style="margin-top:14px">
+    <pre class="code" data-hl="2:1-4;3:6-8">
+      payload = F.struct("event_id", "customer_id",
+          F.date_format("event_time", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").alias("event_time"),
+          "event_type", "product_category", "dwell_ms", "device")
+      (hist.select(F.col("customer_id").alias("key"), F.to_json(payload).alias("value"))
+
+           .write.format("kafka")
+           .options(**KAFKA_OPTS)                # bootstrap + databricks.serviceCredential
+           .option("topic", topic).save())
+    </pre>
+    <div class="card cue" data-s="4" style="border-color:var(--orange)"><span class="tag">Databricks App</span><h3>Real clicks, too</h3><p>The Lakeshore Bank tab writes each visitor click to the same topic with <code>kafkajs</code> (<code>device: "web"</code>). The Live stream tab generates synthetic load, 25 events/s by default.</p></div>
+  </div>
+</section>
+
+<!-- 4 AUTH -->
+<section class="scene" id="s4" data-map="kafka" data-map-seg="1:kafka,agg;2:kafka,app">
+  <div class="kicker">Secure connectivity</div>
+  <h2>UC connection + credential → MSK IAM</h2>
+  <svg viewBox="0 0 1170 300" style="width:100%">
+    <g class="cue" data-s="0"><rect class="box o" x="0" y="40" width="250" height="100" rx="14"/><text class="lbl" x="125" y="80" text-anchor="middle">UC connection</text><text class="sm" x="125" y="104" text-anchor="middle">msk_kafka · bootstrap servers</text></g>
+    <g class="cue" data-s="1"><rect class="box o" x="0" y="170" width="250" height="100" rx="14"/><text class="lbl" x="125" y="210" text-anchor="middle">Service credential</text><text class="sm" x="125" y="234" text-anchor="middle">msk_kafka · AWS IAM role</text></g>
+    <g class="cue" data-s="1"><rect class="box g" x="350" y="40" width="300" height="100" rx="14"/><text class="lbl" x="500" y="80" text-anchor="middle">Spark · Feature Views</text><text class="sm" x="500" y="104" text-anchor="middle">option databricks.serviceCredential</text></g>
+    <g class="cue" data-s="2"><rect class="box g" x="350" y="170" width="300" height="100" rx="14"/><text class="lbl" x="500" y="210" text-anchor="middle">Python / Node producers</text><text class="sm" x="500" y="234" text-anchor="middle">temporary credentials API → OAUTHBEARER</text></g>
+    <g class="cue" data-s="0"><rect class="box y" x="780" y="100" width="300" height="110" rx="14"/><text class="lbl" x="930" y="145" text-anchor="middle">Amazon MSK</text><text class="sm" x="930" y="170" text-anchor="middle">IAM auth · SASL_SSL</text></g>
+    <path class="flow cue" data-s="1" d="M250,220 C300,220 300,90 350,90"/><path class="flow cue" data-s="2" d="M250,220 L350,220"/>
+    <path class="flow g cue" data-s="1" d="M650,90 C710,90 720,140 780,140"/><path class="flow g cue" data-s="2" d="M650,220 C710,220 720,170 780,170"/>
+  </svg>
+  <div class="card cue" data-s="4" style="margin-top:6px"><span class="tag">Cloud note</span><p>The included code targets <b>AWS</b> (Amazon MSK + IAM). On Azure or GCP you would point the UC connection at your Kafka-compatible service (for example Event Hubs or Confluent) with that platform's credential; the Feature Views code stays the same.</p></div>
+</section>
+
+<!-- 5 CREATE STREAM -->
+<section class="scene" id="s5" data-map="kafka,lake" data-map-seg="0:kafka,lake;1:kafka;2:kafka;3:kafka;4:lake;5:kafka,lake">
+  <div class="kicker">07_streaming_feature_views.py · ingestion</div>
+  <h2><code>create_stream</code>: a managed ingestion pipeline</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <pre class="code" data-hl="1:1-4;2:5;3:6-7;4:8-10;5:11">
+      fe.create_stream(
+          name=f"{catalog}.{schema}.session_events_stream",
+          source_config=KafkaStreamConfig(
+              subscription_mode=KafkaSubscriptionMode(subscribe=topic)),
+          connection_config=StreamConnectionConfig(uc_connection_name="msk_kafka"),
+          schema_config=DirectSchemas(
+              payload_schema=SchemaConfig(json_schema=PAYLOAD_JSON_SCHEMA)),
+          ingestion_config=IngestionConfig(
+              ingestion_destination=IngestionDestination(
+                  delta_table_name=f"{catalog}.{schema}.session_events_ingest"),
+              deduplication_columns=["value.event_id"]))
+    </pre>
+    <svg viewBox="0 0 520 430" style="width:100%">
+      <g class="cue" data-s="1"><rect class="box o" x="150" y="0" width="220" height="70" rx="12"/><text class="lbl" x="260" y="42" text-anchor="middle">Kafka topic</text></g>
+      <g class="cue" data-s="1"><rect class="box g" x="110" y="130" width="300" height="80" rx="12"/><text class="lbl" x="260" y="165" text-anchor="middle">Managed ingestion pipeline</text><text class="sm" x="260" y="190" text-anchor="middle">parses JSON · dedups event_id</text></g>
+      <g class="cue" data-s="4"><rect class="box b" x="110" y="270" width="300" height="80" rx="12"/><text class="lbl" x="260" y="305" text-anchor="middle">session_events_ingest</text><text class="sm" x="260" y="330" text-anchor="middle">Delta · history for training</text></g>
+      <path class="flow cue" data-s="1" d="M260,70 L260,130"/><path class="flow b cue" data-s="4" d="M260,210 L260,270"/>
+      <text class="sm cue" data-s="5" x="260" y="395" text-anchor="middle">gate: wait until the pipeline is RUNNING (15-min cap)</text>
+    </svg>
+  </div>
+</section>
+
+<!-- 6 ROLLING FEATURES -->
+<section class="scene" id="s6" data-map="fv,agg" data-map-seg="0:kafka,agg,fv">
+  <div class="kicker">07 · streaming features</div>
+  <h2>RollingWindow features over the stream</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <div style="display:flex;flex-direction:column;gap:24px;min-width:0">
+    <pre class="code" data-hl="0:1,4,6,9;1:3-7;2:9-10;3:11-13">
+      stream_source = StreamSource(full_name=STREAM_NAME)
+
+      fe.create_feature(name="cust_clicks_10m", source=stream_source,
+          entity=["value.customer_id"], timeseries_column="value.event_time",
+          function=AggregationFunction(
+              operator=Count(input="value.event_id"),
+              time_window=RollingWindow(window_duration=timedelta(minutes=10))))
+
+      CAT_KEYS = ["value.customer_id", "value.product_category"]
+      # cust_cat_views_10m: same Count + RollingWindow, entity=CAT_KEYS
+      mobile_source = StreamSource(full_name=STREAM_NAME,
+                                   filter_condition="value.device &lt;&gt; 'web'")
+      # cust_mobile_cat_views_10m: mobile_source, entity=CAT_KEYS
+    </pre>
+    <div class="ftbls">
+      <div class="ftbl" data-only="0,1" data-cls="show"><div class="ftbl-h">Lakebase online table · <code>cust_clicks_10m</code> · one row per customer</div><table><thead><tr><th>customer_id</th><th>cust_clicks_10m<wbr>-count</th><th>event_time</th><th>commit_time</th></tr></thead><tbody><tr><td>cust_48213</td><td>4</td><td>09:02:11.482</td><td>09:02:12.105</td></tr><tr><td>cust_10577</td><td>1</td><td>09:02:09.930</td><td>09:02:10.611</td></tr></tbody></table></div>
+      <div class="ftbl" data-only="2" data-cls="show"><div class="ftbl-h">Lakebase online table · <code>cust_cat_views_10m</code> · one row per customer + category</div><table><thead><tr><th>customer_id</th><th>product_category</th><th>cust_cat_views_10m<wbr>-count</th><th>event_time</th><th>commit_time</th></tr></thead><tbody><tr><td>cust_48213</td><td>mortgage</td><td>3</td><td>09:02:11.482</td><td>09:02:12.105</td></tr><tr><td>cust_48213</td><td>savings</td><td>1</td><td>09:02:01.204</td><td>09:02:01.877</td></tr></tbody></table></div>
+      <div class="ftbl" data-only="3" data-cls="show"><div class="ftbl-h">Lakebase online table · <code>cust_mobile_cat_views_10m</code> · phone-app events only</div><table><thead><tr><th>customer_id</th><th>product_category</th><th>cust_mobile_cat_views_10m<wbr>-count</th><th>event_time</th><th>commit_time</th></tr></thead><tbody><tr><td>cust_48213</td><td>mortgage</td><td>2</td><td>09:02:11.482</td><td>09:02:12.105</td></tr><tr><td>cust_48213</td><td>savings</td><td>0</td><td>09:02:01.204</td><td>09:02:01.877</td></tr></tbody></table></div>
+      <div class="ftbl-n">sample values · keys lose the <code>value.</code> prefix · times shown as HH:MM:SS · also has <code>output_time</code></div>
+    </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="card cue" data-s="0"><span class="tag">value.*</span><p>Columns reference the Kafka payload with the <code>value.</code> prefix.</p></div>
+      <div class="card cue" data-s="1"><span class="tag">cust_clicks_10m</span><p>All events per customer, last 10 minutes, always up to date.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">cust_cat_views_10m</span><p>One count per customer <b>per category</b>, e.g. <code>cust_48213 · mortgage → 3</code>. A mortgage offer looks up only the mortgage count.</p></div>
+      <div class="card cue" data-s="3" style="border-color:var(--orange)"><span class="tag">cust_mobile_cat_views_10m</span><p>Counts <b>phone-app</b> clicks only (iOS, Android). Web clicks are already sent with each request as <code>ctx_session_cat_views</code>. So each click is counted once, never twice.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 WINDOWS -->
+<section class="scene" id="s7" data-map="agg,lake" data-map-seg="0:agg;1:agg;2:agg,lake;3:agg,lake">
+  <div class="kicker">07 · window semantics</div>
+  <h2>Rolling vs. Sawtooth (Beta)</h2>
+  <svg viewBox="0 0 1170 360" style="width:100%">
+    <line x1="40" y1="60" x2="1130" y2="60" class="wire"/>
+    <text class="sm" x="40" y="40">events →</text>
+    <g fill="var(--orange)"><circle cx="300" cy="60" r="5"/><circle cx="520" cy="60" r="5"/><circle cx="700" cy="60" r="5"/><circle cx="860" cy="60" r="5"/><circle cx="940" cy="60" r="5"/><circle cx="1010" cy="60" r="5"/><circle cx="1070" cy="60" r="5"/></g>
+    <line x1="1100" y1="30" x2="1100" y2="320" stroke="var(--green)" stroke-width="2.5" stroke-dasharray="5 5"/><text class="sm" x="1100" y="345" text-anchor="middle" fill="var(--green)">now</text>
+    <g class="cue" data-s="1"><text class="lbl" x="40" y="130" fill="var(--orange)">RollingWindow 10m</text>
+      <rect x="840" y="110" width="260" height="28" rx="6" fill="rgba(255,54,33,.18)" stroke="var(--orange)" stroke-width="2"/>
+      <text class="sm" x="40" y="160">ends exactly at “now”, moves with every event → seconds-fresh short-term intent</text></g>
+    <g class="cue" data-s="2"><text class="lbl" x="40" y="220" fill="var(--purple)">SawtoothWindow 30d</text>
+      <rect x="200" y="200" width="760" height="28" rx="6" fill="rgba(167,139,250,.15)" stroke="var(--purple)" stroke-width="2"/>
+      <rect x="960" y="200" width="140" height="28" rx="6" fill="rgba(255,54,33,.25)" stroke="var(--orange)" stroke-width="2"/>
+      <text class="sm" x="210" y="219">compacted history (offline nbostream_off_*)</text><text class="sm" x="968" y="219">live ~2 days</text>
+      <text class="sm" x="40" y="252">long window, fresh at the leading edge, with only ~2 days of live streaming state</text></g>
+    <g class="cue" data-s="3"><text class="sm" x="40" y="290">cust_cat_views_30d · StreamSource only · window &gt; 2 days · needs an offline destination · shown in the app profile, not used by the ranker</text></g>
+  </svg>
+</section>
+
+<!-- 8 MATERIALIZE + JOURNEY -->
+<section class="scene" id="s8" data-map="agg,lakebase" data-map-seg="0:kafka;1:kafka,lake;2:agg,lakebase,lake;3:lakebase,serve;4:kafka,agg,lakebase">
+  <div class="kicker">07 · materialization</div>
+  <h2><code>StreamingMode()</code> → Lakebase, the event's journey</h2>
+  <svg viewBox="0 0 1170 250" style="width:100%">
+    <g class="cue" data-s="0"><rect class="box o" x="0" y="70" width="180" height="90" rx="12"/><text class="lbl" x="90" y="110" text-anchor="middle">Kafka</text><text class="sm" x="90" y="134" text-anchor="middle">event_time</text></g>
+    <g class="cue" data-s="1"><rect class="box g" x="250" y="70" width="200" height="90" rx="12"/><text class="lbl" x="350" y="110" text-anchor="middle">Ingestion</text><text class="sm" x="350" y="134" text-anchor="middle">dedup · Delta</text></g>
+    <g class="cue" data-s="2"><rect class="box o" x="520" y="70" width="220" height="90" rx="12"/><text class="lbl" x="630" y="110" text-anchor="middle">Streaming aggregation</text><text class="sm" x="630" y="134" text-anchor="middle">RollingWindow / Sawtooth</text></g>
+    <g class="cue" data-s="2"><rect class="box y" x="810" y="70" width="230" height="90" rx="12"/><text class="lbl" x="925" y="110" text-anchor="middle">Lakebase nbostream_*</text><text class="sm" x="925" y="134" text-anchor="middle">commit_time</text></g>
+    <path class="flow cue" data-s="1" d="M180,115 L250,115"/><path class="flow cue" data-s="2" d="M450,115 L520,115"/><path class="flow cue" data-s="2" d="M740,115 L810,115"/>
+    <text class="sm cue" data-s="0" x="90" y="186" text-anchor="middle" fill="var(--orange)"><tspan x="90">trigger: producers</tspan><tspan x="90" dy="17">08 · app · load</tspan></text>
+    <text class="sm cue" data-s="1" x="350" y="186" text-anchor="middle" fill="var(--orange)">trigger: always on · create_stream</text>
+    <text class="sm cue" data-s="2" x="777" y="186" text-anchor="middle" fill="var(--orange)">trigger: always on · StreamingMode() (Real-Time Mode)</text>
+    <circle class="packet cue" data-s="2" r="7" fill="var(--orange)" style="offset-path:path('M90,115 L925,115');--dur:3s"/>
+    <g class="cue" data-s="4"><path d="M90,212 L925,212" stroke="var(--green)" stroke-width="2" marker-end="url(#none)"/><text class="lbl" x="507" y="242" text-anchor="middle" fill="var(--green)">freshness = commit_time − event_time</text></g>
+  </svg>
+  <div class="cols c55" style="flex:none;margin-top:22px">
+    <pre class="code" data-hl="2:1-6;3:3-4">
+      fe.materialize_features(features=[feat],
+          online_config=OnlineStoreConfig(
+              catalog_name=catalog, schema_name=schema,
+              table_name_prefix="nbostream", online_store_name=osn),   # same "nbo"
+          trigger=StreamingMode(),
+          **extra)          # Sawtooth also gets offline nbostream_off
+    </pre>
+    <div class="card cue" data-s="3"><span class="tag">Preflight</span><p>Before materializing, notebook 07 checks that the Part 1 batch features live in the <b>same</b> online store. A route-optimized endpoint cannot read across stores, so a mismatch fails loudly.</p></div>
+  </div>
+</section>
+
+<!-- 9 REALTIME SERVING -->
+<section class="scene" id="s9" data-map="lake,train,serve" data-map-seg="0:train;1:lake;2:train;3:lake,train;4:train;5:serve">
+  <div class="kicker">09_realtime_serving.py</div>
+  <h2>Retrain with streaming, deploy real-time ranker</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <pre class="code" data-hl="1:1-2;2:4-5;3:7-9;4:10-11;5:13">
+      CUST = ["cust_loyalty_tier", "cust_risk_band", "cust_annual_income",
+              "cust_tenure_months", "cust_mobile_cat_views_10m"]   # + 9 request cols
+
+      # wait until ≥98% of replayed label events are in session_events_ingest
+      while got &lt; 0.98 * expected: time.sleep(30)
+
+      labels = (spark.table("labels")
+                .withColumn("updated_at", F.col("ts"))      # batch PIT key
+                .withColumn("event_time", F.col("ts")))     # streaming PIT key
+      ts = fe.create_training_set(df=labels, features=cust_feats + offer_feats,
+                                  label="accepted", exclude_columns=[...])
+
+      assert nz > 0.03    # labels with mobile category views > 0
+    </pre>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="card cue" data-s="1"><span class="tag">Features</span><p>4 latest-value customer features + the streaming <code>cust_mobile_cat_views_10m</code> + 9 request columns.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">History</span><p>Replayed events carry their original <code>event_time</code>, so training sees non-zero streaming values.</p></div>
+      <div class="card cue" data-s="3"><span class="tag">Two PIT keys</span><p>Batch features join on <code>updated_at</code>, streaming on <code>event_time</code>; both mirror the label <code>ts</code>.</p></div>
+      <div class="card cue" data-s="5" style="border-color:var(--purple)"><span class="tag">Deploy</span><p><code>nbo_ranker_realtime@prod</code> → route-optimized <code>nbo-ranker-realtime</code>. One rank-all call scores all 40 offers.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 FEATURE SERVING -->
+<section class="scene" id="s10" data-map="fv,lakebase,fserve" data-map-seg="0:fv;1:fv;2:fv,lakebase;3:lakebase,fserve,app">
+  <div class="kicker">10_feature_serving_endpoint.py</div>
+  <h2>CustomUDF + FeatureSpec → Feature Serving</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <pre class="code" data-hl="0:1-5;1:7-10">
+        CREATE FUNCTION IF NOT EXISTS spend_to_income(spend DOUBLE, income DOUBLE)
+        RETURNS DOUBLE LANGUAGE PYTHON AS $$
+          if spend is None or income is None or income &lt;= 0: return None
+          return float(spend) * 4.0 / float(income)
+        $$
+        -- python
+        fe.create_feature(name="cust_spend_to_income",
+            source=FeatureViewSource(features=[spend_90d, income]),
+            function=CustomUDF(function_name=UDF, input_bindings={
+                "spend": spend_90d.full_name, "income": income.full_name}))
+      </pre>
+      <pre class="code" data-hl="2:1-2;3:3-4">
+        fe.create_feature_spec(name=f"{catalog}.{schema}.nbo_customer_profile",
+                               features=spec_features)
+        w.serving_endpoints.create(name="nbo-customer-features", route_optimized=True,
+            config=EndpointCoreConfigInput(name=ENDPOINT, served_entities=served))
+      </pre>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="card cue" data-s="0"><span class="tag">UC Python function</span><p>Annualized 90-day spend ÷ income. <code>IF NOT EXISTS</code>, never <code>OR REPLACE</code>: the feature binds to the function's identity.</p></div>
+      <div class="card cue" data-s="1"><span class="tag">CustomUDF feature</span><p>Built from two registered features via <code>FeatureViewSource</code>, evaluated at request time.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">FeatureSpec · 9–10 features</span><p>tier · risk · income · tenure · spend 90d · balance 30d · clicks 10m · mobile views 10m · spend-to-income · (+ Sawtooth 30d if online)</p></div>
+      <div class="card cue" data-s="3"><span class="tag">Endpoint</span><p>Route-optimized, created with the SDK because route optimization is set at creation. The app requests one row per category.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 11 APP LOOP -->
+<section class="scene" id="s11" data-map="app,kafka,agg,lakebase,fserve,serve" data-map-seg="0:app;1:app,kafka;2:kafka,agg,lakebase,fserve;3:lakebase,serve,app;4:app">
+  <div class="kicker">Databricks App · closing the loop</div>
+  <h2>A click, end to end</h2>
+  <svg viewBox="0 0 1170 400" style="width:100%">
+    <g class="cue" data-s="0"><rect class="box o" x="0" y="150" width="200" height="100" rx="14"/><text class="lbl" x="100" y="190" text-anchor="middle">Lakeshore Bank tab</text><text class="sm" x="100" y="214" text-anchor="middle">visitor clicks “Mortgages”</text></g>
+    <g class="cue" data-s="1"><rect class="box" x="270" y="150" width="200" height="100" rx="14"/><text class="lbl" x="370" y="190" text-anchor="middle">App server</text><text class="sm" x="370" y="214" text-anchor="middle">POST /api/click</text></g>
+    <g class="cue" data-s="1"><rect class="box o" x="540" y="20" width="200" height="90" rx="14"/><text class="lbl" x="640" y="60" text-anchor="middle">Kafka</text><text class="sm" x="640" y="84" text-anchor="middle">kafkajs · acks all</text></g>
+    <g class="cue" data-s="2"><rect class="box y" x="810" y="20" width="220" height="90" rx="14"/><text class="lbl" x="920" y="60" text-anchor="middle">Lakebase</text><text class="sm" x="920" y="84" text-anchor="middle">nbostream_* updated</text></g>
+    <g class="cue" data-s="2"><rect class="box p" x="810" y="290" width="220" height="90" rx="14"/><text class="lbl" x="920" y="330" text-anchor="middle">Feature Serving</text><text class="sm" x="920" y="354" text-anchor="middle">poll until counts increment</text></g>
+    <g class="cue" data-s="3"><rect class="box p" x="540" y="290" width="200" height="90" rx="14"/><text class="lbl" x="640" y="330" text-anchor="middle">Ranker</text><text class="sm" x="640" y="354" text-anchor="middle">POST /api/recommend</text></g>
+    <path class="flow cue" data-s="0" d="M200,200 L270,200"/><path class="flow cue" data-s="1" d="M470,180 C510,180 500,65 540,65"/><path class="flow cue" data-s="2" d="M740,65 L810,65"/>
+    <path class="flow b cue" data-s="2" d="M920,110 L920,290"/><path class="flow g cue" data-s="3" d="M470,220 C510,220 500,335 540,335"/>
+    <circle class="packet cue" data-s="2" r="7" fill="var(--orange)" style="offset-path:path('M200,200 L270,200 L470,180 C510,180 500,65 540,65 L920,65 L920,290');--dur:4s"/>
+  </svg>
+  <div class="cols c3 cue" data-s="4" style="flex:none;gap:12px">
+    <div class="card"><span class="tag">Lakeshore Bank</span><p>Offers, product journeys, OfferMatch, and pipeline timestamps per click.</p></div>
+    <div class="card"><span class="tag">Live stream</span><p>Synthetic load, 25 events/s for 300 s by default: throughput and freshness.</p></div>
+    <div class="card"><span class="tag">How it works</span><p>Interactive architecture walkthrough. Demo turns itself off after 20 idle minutes.</p></div>
+  </div>
+</section>
+
+<!-- 12 FRESHNESS BENCHMARK -->
+<section class="scene" id="s12" data-map="kafka,agg,lakebase" data-map-seg="0:kafka;1:kafka,agg,lakebase;2:lakebase;3:serve">
+  <div class="kicker">benchmark · run_freshness=true</div>
+  <h2>Measure event-to-online freshness</h2>
+  <div class="cols c55" style="margin-top:10px">
+    <svg viewBox="0 0 560 360" style="width:100%">
+      <g class="cue" data-s="0">
+        <g fill="var(--orange)"><circle cx="40" cy="60" r="7"/><circle cx="100" cy="60" r="7"/><circle cx="160" cy="60" r="7"/><circle cx="220" cy="60" r="7"/><circle cx="280" cy="60" r="7"/><circle cx="340" cy="60" r="7"/></g>
+        <text class="sm" x="20" y="30">200 markers · one Kafka record each · 2 s apart</text></g>
+      <g class="cue" data-s="1"><rect class="box y" x="20" y="120" width="420" height="70" rx="12"/><text class="lbl" x="230" y="152" text-anchor="middle">poll cust_clicks_10m online table</text><text class="sm" x="230" y="174" text-anchor="middle">per-marker commit_time − event_time</text></g>
+      <g class="cue" data-s="2">
+        <rect x="20" y="240" width="150" height="26" rx="5" fill="var(--green)"/><text class="sm" x="180" y="258">p50</text>
+        <rect x="20" y="276" width="230" height="26" rx="5" fill="var(--yellow)"/><text class="sm" x="260" y="294">p95</text>
+        <rect x="20" y="312" width="300" height="26" rx="5" fill="var(--orange)"/><text class="sm" x="330" y="330">p99  (illustrative bars)</text></g>
+    </svg>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="card cue" data-s="1"><span class="tag">Per-event probe</span><p>Each marker uses its own <code>customer_id</code>, so its commit in Lakebase can be attributed exactly.</p></div>
+      <div class="card cue" data-s="1"><span class="tag">Whole path</span><p>Kafka write → ingestion → aggregation → online-store write. Warm-up markers are excluded.</p></div>
+      <div class="card cue" data-s="3"><span class="tag">Results</span><p>Serving latency for <code>nbo-ranker-realtime</code> + freshness percentiles → <code>part2_latency_results</code> → AI/BI dashboard.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 13 RECAP -->
+<section class="scene" id="s13" data-map="all" data-map-seg="0:all;1:kafka,agg,lake,lakebase;2:serve,fserve,app;3:fv,lakebase;4:all">
+  <div class="kicker">Part 2 recap · “two-stage”</div>
+  <h2>Stage 1 streams into the store. Stage 2 serves from it.</h2>
+  <div class="cols c2" style="margin-top:18px;flex:none">
+    <div class="card cue left" data-s="1" style="border-top:4px solid var(--orange)"><span class="tag">Stage 1 · stream → online store</span>
+      <ul class="pts"><li>Kafka topic + producers (08, app)</li><li><code>create_stream</code> managed ingestion (07)</li><li>Rolling + Sawtooth features, <code>StreamingMode</code></li><li>Same Lakebase store as Part 1</li></ul></div>
+    <div class="card cue left" data-s="2" style="border-top:4px solid var(--purple)"><span class="tag">Stage 2 · serving</span>
+      <ul class="pts"><li><code>nbo-ranker-realtime</code> (09)</li><li><code>nbo-customer-features</code> + CustomUDF (10)</li><li>App click → rerank in seconds</li><li>Freshness + latency benchmark</li></ul></div>
+  </div>
+  <div class="cue" data-s="3" style="margin-top:24px;text-align:center;font-size:21px">Batch and streaming features: <b style="color:var(--orange)">one definition style, one schema, one online store</b>.</div>
+  <div class="cue" data-s="4" style="margin-top:20px;display:flex;justify-content:center;gap:16px">
+    <a class="card" href="01-overview.html" style="text-decoration:none;color:inherit;min-width:300px"><span class="tag">Back to</span><h3>1 · Overview</h3></a>
+  </div>
+</section>
+
+</div>
+<div id="start"><div class="play"></div><h1>Part 2 · Real-time with Kafka</h1><p>~10 min · narrated · Space to play/pause · ← → scenes · J −5s · L +10s · S scene list · F full screen · C captions</p></div>
+</div>
+</div>
+<footer>
+  <div id="cap"></div>
+  <div class="bar">
+    <button id="sideBtn" title="Toggle scene list (S)">☰</button><button id="prev" title="Previous scene">⏮</button><button id="play" class="main" title="Play/Pause">▶</button><button id="next" title="Next scene">⏭</button><button id="back10" title="Back 5 s (J)">↺ 5s</button><button id="fwd10" title="Forward 10 s (L)">10s ↻</button><div class="rateWrap"><button id="rate" title="Playback speed">1×</button><div id="rateMenu" class="menu" hidden><button data-r="1.5">1.5×</button><button data-r="1.25">1.25×</button><button data-r="1" class="sel">1×</button><button data-r="0.85">0.85×</button></div></div><button id="fs" title="Full screen (F)">⛶</button>
+    <div id="prog"><div class="fill"></div></div><span id="time"></span>
+    <button id="cc" title="Captions">CC</button>
+  </div>
+</footer>
+</div>
+<audio id="aud" src="__AUDIO__" preload="auto"></audio>
+<script type="application/json" id="narration">
+{
+ "scenes": [
+  {
+   "id": "s1",
+   "title": "Scope and job",
+   "say": [
+    "Part two adds real time. Live customer behavior flows from Kafka into streaming Feature Views, lands in the same Lakebase online store as part one, and feeds a real-time ranker.",
+    "The part two job starts by creating the Kafka topic. Then it creates the stream, which starts a continuous managed ingestion pipeline, and defines the streaming features on top of it.",
+    "Next, it replays historical session events for training, and produces a bounded batch of fresh events.",
+    "Then it retrains and deploys the real-time ranker, and finally, in parallel, deploys a Feature Serving endpoint and runs the latency and freshness benchmark.",
+    "The order matters. The stream reads from the latest Kafka offset, so only events produced after the pipeline is running are captured. That is why the stream is created before any events are written."
+   ]
+  },
+  {
+   "id": "s2",
+   "title": "The Kafka event",
+   "say": [
+    "Let's look at what actually travels through Kafka. Every message is one session event on the NBO session events topic.",
+    "The message key is the customer ID, so all events for one customer stay ordered within a partition. The topic has six partitions and a replication factor of three.",
+    "Each event has a unique event ID, which becomes the deduplication column during ingestion.",
+    "The event time is an ISO timestamp with milliseconds. It is the timeseries column for every streaming window.",
+    "Event type says what happened: a page view, product view, calculator use, add to cart, or search. Product category is one of the five categories.",
+    "Dwell time in milliseconds and the device, iOS, android, or web, complete the payload. The device field is what lets us separate mobile behavior from the website."
+   ]
+  },
+  {
+   "id": "s3",
+   "title": "Producers",
+   "say": [
+    "Notebook zero eight writes the events, in four modes.",
+    "Topic mode creates the topic and grants the app access to the service credential.",
+    "Replay mode is the clever one. It re-publishes the historical, label-linked session events with their original event time, so the ingestion table contains real history and training sees non-zero streaming features.",
+    "Bounded mode writes two hundred thousand synthetic events at the current time, using the Spark Kafka sink. Continuous mode runs a paced confluent kafka producer for long demos.",
+    "And the Databricks App is a producer too. Each click on the Lakeshore Bank tab is written to the same topic with kafkajs, with the device set to web, and the Live stream tab can generate synthetic load at twenty-five events per second."
+   ]
+  },
+  {
+   "id": "s4",
+   "title": "Secure connectivity",
+   "say": [
+    "How does Databricks reach Kafka securely? Through Unity Catalog. A Unity Catalog connection called MSK kafka holds the bootstrap servers for Amazon MSK.",
+    "A service credential with the same name wraps an AWS IAM role. Spark and Feature Views simply pass the option databricks dot service credential, and never see a key.",
+    "Plain Python and Node producers, like the continuous mode and the app, request short-lived credentials from the temporary service credentials API, and sign an OAuth bearer token for MSK IAM authentication.",
+    "So no secrets live in notebooks or app code, and access is governed and audited in Unity Catalog.",
+    "One cloud note. The included code targets AWS. On Azure or Google Cloud, you would point the connection at your Kafka-compatible service with that platform's credential, and the Feature Views code stays the same."
+   ]
+  },
+  {
+   "id": "s5",
+   "title": "07 · create_stream",
+   "say": [
+    "Notebook zero seven starts the real-time path with create stream.",
+    "The source config subscribes to the Kafka topic.",
+    "The connection config points to the Unity Catalog connection, so authentication is handled for you.",
+    "The schema config gives a JSON schema for the payload. Event time is declared as a date-time string, so it becomes a proper timestamp.",
+    "The ingestion config writes every event to a Delta table, session events ingest, deduplicated on event ID. This table is the history used for point-in-time training.",
+    "Create stream launches a managed ingestion pipeline. The notebook waits, for up to fifteen minutes, until that pipeline is running, before any events are produced."
+   ]
+  },
+  {
+   "id": "s6",
+   "title": "07 · Rolling features",
+   "say": [
+    "Now the streaming features. Notebook zero seven defines three streaming Feature Views, and all three read from the stream source just created. Kafka delivers the JSON payload in a column called value, so each feature refers to its fields as value dot customer ID, value dot event time, and so on.",
+    "Customer clicks ten minutes counts every event per customer over a rolling ten minute window.",
+    "Customer category views ten minutes keeps one count per customer, per product category. For example, three mortgage views in the last ten minutes. When ranking, a mortgage offer looks up only the mortgage count.",
+    "And customer mobile category views ten minutes counts only phone-app clicks, because a source filter drops web events. Why? The app already sends this session's web clicks with every request. If the stream counted them too, each web click would be counted twice. So every click is counted exactly once. This is the streaming feature the real-time ranker uses."
+   ]
+  },
+  {
+   "id": "s7",
+   "title": "07 · Rolling vs Sawtooth",
+   "say": [
+    "Two window types are used on the stream.",
+    "A rolling window always ends exactly at now, and moves with every event. That makes it ideal for seconds-fresh, short-term intent.",
+    "A sawtooth window, in beta, covers a long period, here thirty days. Its leading edge is fresh from the live stream, but it keeps only about two days of live state. The older part comes from compacted offline output.",
+    "So the thirty day category views feature needs a stream source, a window longer than two days, and an offline destination too. It appears in the app's customer profile, but the ranker does not depend on it."
+   ]
+  },
+  {
+   "id": "s8",
+   "title": "07 · Materialize & journey",
+   "say": [
+    "Follow one event's journey, and what triggers each step. First, a producer writes the event to Kafka: the notebook zero eight job task, a click in the app, or the Live stream load generator.",
+    "Ingestion needs no trigger of its own. Create stream started a continuous pipeline, so it picks up each new event as it arrives, deduplicates it, and stores it in Delta.",
+    "Materialize features, with a streaming mode trigger, starts a second continuous pipeline, in Real-Time Mode. Every new event updates the rolling counts, which are written straight to the Lakebase online tables prefixed NBO stream, in the same store, NBO. The sawtooth feature additionally gets an offline destination.",
+    "Before materializing, the notebook checks that the part one batch features live in the same online store. A route-optimized endpoint cannot read across stores, so a mismatch fails loudly.",
+    "Freshness is defined as the online commit time minus the event time. It spans the whole path, from the Kafka write to the online store write. In the demo, the app's Warm up and Turn off buttons start and stop these continuous pipelines, to save cost."
+   ]
+  },
+  {
+   "id": "s9",
+   "title": "09 · Real-time ranker",
+   "say": [
+    "Notebook zero nine retrains the ranker with the streaming signal. It uses four latest-value customer features, the mobile category views feature, and the same nine request columns.",
+    "First it waits until at least ninety-eight percent of the replayed label events have reached the ingestion table. Training earlier would see zero streaming activity for every label.",
+    "The labels then carry two point-in-time keys, both mirrored from the label timestamp: updated at, for batch features, and event time, for streaming features.",
+    "Create training set joins everything as of each label, and the same ProbaLGBM pipeline is trained.",
+    "A sanity check asserts that more than three percent of labels have mobile activity. Otherwise the replay did not work and the ranker could never react to clicks.",
+    "The model is registered as NBO ranker realtime, and deployed to the route-optimized endpoint NBO ranker realtime. One rank-all call scores all forty offers."
+   ]
+  },
+  {
+   "id": "s10",
+   "title": "10 · Feature Serving",
+   "say": [
+    "Notebook ten serves features directly to the app. It starts with a Unity Catalog Python function, spend to income, which annualizes ninety day spend and divides it by income. It is created if not exists, never replaced, because a feature binds to the function's identity.",
+    "A custom UDF feature binds that function to two registered features through a feature view source. It is computed at request time.",
+    "A feature spec called NBO customer profile bundles the customer features, both streaming counts, the derived ratio, and the thirty day sawtooth feature if it is online.",
+    "A route-optimized Feature Serving endpoint, NBO customer features, serves the spec. It is created with the SDK, because route optimization must be set at creation time. The app requests one row per category."
+   ]
+  },
+  {
+   "id": "s11",
+   "title": "App: a click end to end",
+   "say": [
+    "Now let's close the loop in the Databricks App. A visitor on the Lakeshore Bank tab clicks on mortgages.",
+    "The app server receives the click, reads the current feature values, and produces one event to Kafka, waiting for all replicas to acknowledge.",
+    "The event flows through ingestion and streaming aggregation into Lakebase. The server polls the Feature Serving endpoint until the click counts increment, and records the pipeline timestamps.",
+    "On the next recommendation request, the ranker sees the new signal, and the offers re-rank.",
+    "The app has three views: the Lakeshore Bank experience, a Live stream tab with synthetic load and freshness metrics, and an interactive architecture walkthrough. To save cost, the demo turns itself off after twenty idle minutes."
+   ]
+  },
+  {
+   "id": "s12",
+   "title": "Freshness benchmark",
+   "say": [
+    "Finally, part two benchmarks freshness. With run freshness set to true, the benchmark writes two hundred marker events, one Kafka record each, two seconds apart.",
+    "Each marker uses its own customer ID, so the benchmark can poll the clicks online table, and attribute each commit time exactly. That measures the full path, Kafka, ingestion, aggregation, and online write.",
+    "It reports p50, p95, and p99 lag, excluding warm-up markers.",
+    "Together with the serving latency of the real-time ranker, these results are written to the part two latency results table, and appear in the AI/BI dashboard."
+   ]
+  },
+  {
+   "id": "s13",
+   "title": "Recap: two stages",
+   "say": [
+    "So what does two stage mean in this project?",
+    "Stage one streams events into the online store: Kafka producers, managed ingestion, rolling and sawtooth features, and streaming materialization into the same Lakebase store as part one.",
+    "Stage two serves from that store: the real-time ranker, the Feature Serving endpoint with its custom UDF, and the app, where a click re-ranks offers within seconds.",
+    "Batch and streaming features share one definition style, one schema, and one online store.",
+    "Thanks for watching. Head back to the overview any time for the big picture."
+   ]
+  }
+ ]
+}
+</script>
+<script>window.TIMING = /*TIMING*/null;</script>
+<!--PLAYER_JS-->
+</body></html>

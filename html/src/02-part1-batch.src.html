@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NBO Explainer · 2 · Part 1: Batch Feature Views</title>
+<!--PLAYER_CSS-->
+</head><body data-map-off="kafka,agg,fserve">
+<div id="app">
+<header>
+  <div class="brand"><i></i>Next Best Offer · Feature Views</div>
+  <div class="sub">2 · Part 1: batch pipeline</div>
+  <nav><a href="01-overview.html">1 · Overview</a><a class="cur" href="02-part1-batch.html">2 · Part 1 Batch</a><a href="03-part2-realtime.html">3 · Part 2 Real-time</a></nav>
+</header>
+<div class="mid"><aside id="side"><div class="sideHead">Scenes</div><ol id="toc"></ol></aside><div id="stageWrap"><div id="stage">
+
+<!-- 1 SCOPE + DAG -->
+<section class="scene" id="s1" data-map="all" data-map-seg="0:all;1:delta;2:delta,fv,lake,lakebase;3:lake,train,serve;4:serve;5:all">
+  <div class="kicker">Part 1 · scope</div>
+  <h2>Feature Views fundamentals, as one Lakeflow Job</h2>
+  <p class="lede">Synthetic data → batch Feature Views → offline + online materialization → point-in-time training → online ranking endpoint → latency benchmark.</p>
+  <svg viewBox="0 0 1170 330" style="width:100%">
+    <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--orange)"/></marker></defs>
+    <g class="cue" data-s="1"><rect class="box b" x="0" y="40" width="150" height="80" rx="12"/><text class="lbl" x="75" y="75" text-anchor="middle">setup</text><text class="sm" x="75" y="98" text-anchor="middle">00_setup</text></g>
+    <g class="cue" data-s="1"><rect class="box b" x="170" y="40" width="150" height="80" rx="12"/><text class="lbl" x="245" y="75" text-anchor="middle">generate_data</text><text class="sm" x="245" y="98" text-anchor="middle">01</text></g>
+    <g class="cue" data-s="2"><rect class="box o" x="340" y="40" width="150" height="80" rx="12"/><text class="lbl" x="415" y="75" text-anchor="middle">define_fv</text><text class="sm" x="415" y="98" text-anchor="middle">02</text></g>
+    <g class="cue" data-s="2"><rect class="box o" x="510" y="40" width="150" height="80" rx="12"/><text class="lbl" x="585" y="75" text-anchor="middle">materialize</text><text class="sm" x="585" y="98" text-anchor="middle">03</text></g>
+    <g class="cue" data-s="3"><rect class="box g" x="680" y="40" width="150" height="80" rx="12"/><text class="lbl" x="755" y="75" text-anchor="middle">train_ranker</text><text class="sm" x="755" y="98" text-anchor="middle">04</text></g>
+    <g class="cue" data-s="3"><rect class="box p" x="850" y="40" width="150" height="80" rx="12"/><text class="lbl" x="925" y="75" text-anchor="middle">deploy_endpoint</text><text class="sm" x="925" y="98" text-anchor="middle">05</text></g>
+    <g class="cue" data-s="4"><rect class="box y" x="1020" y="40" width="150" height="80" rx="12"/><text class="lbl" x="1095" y="75" text-anchor="middle">latency_bench</text><text class="sm" x="1095" y="98" text-anchor="middle">benchmark</text></g>
+    <path class="flow cue" data-s="1" d="M150,80 L170,80"/><path class="flow cue" data-s="2" d="M320,80 L340,80"/><path class="flow cue" data-s="2" d="M490,80 L510,80"/>
+    <path class="flow cue" data-s="3" d="M660,80 L680,80"/><path class="flow cue" data-s="3" d="M830,80 L850,80"/><path class="flow cue" data-s="4" d="M1000,80 L1020,80"/>
+    <g class="cue" data-s="5">
+      <rect class="box" x="0" y="170" width="1170" height="120" rx="14"/>
+      <text class="lbl" x="24" y="205">resources/part1_job.yml</text>
+      <text class="sm" x="24" y="232">Serverless notebook tasks · linear depends_on chain · parameters from databricks.yml variables</text>
+      <text class="sm" x="24" y="256">catalog = fins_industry_solutions · schema = nbo_&lt;user&gt; · online_store_name = nbo · ranker_online_endpoint = nbo-ranker-online</text>
+      <text class="sm" x="24" y="278">databricks bundle run nbo_part1_feature_views -t dev</text>
+    </g>
+  </svg>
+</section>
+
+<!-- 2 SETUP -->
+<section class="scene" id="s2" data-map="lakebase" data-map-seg="1:lake;2:lake;3:lakebase">
+  <div class="kicker">00_setup.py</div>
+  <h2>Schema + one Lakebase online store</h2>
+  <div class="cols c55" style="margin-top:12px">
+    <div>
+      <div class="codehead">notebooks/part1_feature_views/00_setup.py</div>
+      <pre class="code" data-hl="1:1-3;2:4;3:6-11">
+        if not any(c.name == catalog for c in w.catalogs.list()):
+            if not create_catalog:              # opt-in widget, default false
+                raise RuntimeError("ask an admin for a catalog on STANDARD storage")
+        spark.sql(f"CREATE SCHEMA IF NOT EXISTS `{catalog}`.`{schema}`")
+
+        fe = FeatureEngineeringClient()
+        try:
+            existing = fe.get_online_store(name=online_store_name)    # "nbo"
+        except Exception:
+            existing = None
+        if existing is None:
+            fe.create_online_store(name=online_store_name, capacity="CU_1")
+      </pre>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:14px">
+      <div class="card cue" data-s="1"><span class="tag">Unity Catalog</span><h3>Catalog reused, not created</h3><p>Default <code>fins_industry_solutions</code>, on standard storage (streaming Feature Views need it). Creating it is opt-in via a widget.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">Schema</span><h3><code>nbo_&lt;user&gt;</code></h3><p>Every table, feature, model and function of the accelerator lives here.</p></div>
+      <div class="card cue" data-s="3" style="border-color:var(--yellow)"><span class="tag">Lakebase</span><h3>Online store <code>nbo</code></h3><p>Managed Postgres, capacity <code>CU_1</code>. Part 1 batch and Part 2 streaming features must share this one store.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 DATA -->
+<section class="scene" id="s3" data-map="delta">
+  <div class="kicker">01_generate_data.py</div>
+  <h2>Deterministic synthetic banking data</h2>
+  <div class="cols c55" style="margin-top:8px">
+    <svg viewBox="0 0 560 420" style="width:100%">
+      <g class="cue" data-s="1"><text class="lbl" x="0" y="30">customers</text><rect x="150" y="12" height="24" rx="5" fill="var(--blue)" width="40"/><text class="sm" x="200" y="30">100 k</text></g>
+      <g class="cue" data-s="1"><text class="lbl" x="0" y="90">offers</text><rect x="150" y="72" height="24" rx="5" fill="var(--yellow)" width="6"/><text class="sm" x="166" y="90">40</text></g>
+      <g class="cue" data-s="2"><text class="lbl" x="0" y="150">transactions</text><rect x="150" y="132" height="24" rx="5" fill="var(--green)" width="120"/><text class="sm" x="280" y="150">5 M</text></g>
+      <g class="cue" data-s="2"><text class="lbl" x="0" y="210">session_events</text><rect x="150" y="192" height="24" rx="5" fill="var(--orange)" width="330"/><text class="sm" x="490" y="210">20 M+</text></g>
+      <g class="cue" data-s="3"><text class="lbl" x="0" y="270">labels</text><rect x="150" y="252" height="24" rx="5" fill="var(--purple)" width="60"/><text class="sm" x="220" y="270">400 k</text></g>
+      <g class="cue" data-s="3"><text class="sm" x="0" y="320">record_id · customer_id · offer_id · ts · accepted</text><text class="sm" x="0" y="342">label timestamps in May–June 2025</text></g>
+      <text class="sm" x="0" y="400">bars: log scale, illustrative</text>
+    </svg>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="codehead">notebooks/part1_feature_views/01_generate_data.py</div>
+      <pre class="code" data-hl="4:1-2,4-9,11">
+        def u(salt, key="CAST(id AS STRING)"):      # uniform [0,1) from a hash
+            return f"CAST(pmod(xxhash64({key}, '{salt}'), 1000000000) / 1e9 AS DOUBLE)"
+        -- labels: logistic acceptance model (SQL)
+        (-1.6 + base_reward/100.0*0.35
+         + tier_x_category[cat][tier]                -- tier × category fit
+         + CASE WHEN cat = need     THEN .6  END     -- latent need
+         + CASE WHEN cat = ctx_goal THEN 2.2 END     -- stated goal: strongest
+         + .9*least(k_web, 4)                        -- this web visit
+         + .45*least(k_cat - k_web, 4)) AS logit     -- other channels
+        ...
+        CASE WHEN 1/(1+exp(-logit)) > noise THEN 1 ELSE 0 END AS accepted
+      </pre>
+      <div class="card cue" data-s="5"><p>Because the labels are driven by real signals, a well-built feature pipeline can learn them, and a leaky one would look suspiciously good.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 FEATURE ANATOMY -->
+<section class="scene" id="s4" data-map="delta,fv" data-map-seg="0:fv;1:delta,fv;2:fv;3:fv;4:fv;5:fv">
+  <div class="kicker">02_define_feature_views.py</div>
+  <h2>Anatomy of a Feature</h2>
+  <p class="lede">A Feature = <b>source</b> + <b>entity</b> + <b>timeseries column</b> + <b>function</b>. Registered in Unity Catalog with <code>create_feature</code>.</p>
+  <div class="cols c55">
+    <div>
+      <pre class="code" data-hl="1:1-2;2:8;3:8;4:9-12;5:6">
+        txn_source = DeltaTableSource(catalog_name=catalog, schema_name=schema,
+            table_name="transactions", filter_condition="amount > 0")
+        cust_source = DeltaTableSource(catalog_name=catalog, schema_name=schema,
+            table_name="customers")
+
+        avg_balance_30d = fe.create_feature(
+            name="cust_avg_balance_30d", source=txn_source,
+            entity=["customer_id"], timeseries_column="ts",
+            function=AggregationFunction(
+                operator=Avg(input="balance"),
+                time_window=SlidingWindow(window_duration=timedelta(days=30),
+                                          slide_duration=timedelta(days=1))),
+            catalog_name=catalog, schema_name=schema)
+      </pre>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-content:start">
+      <div class="card cue" data-s="1"><span class="tag">Source</span><h3>DeltaTableSource</h3><p>Table plus optional filter. No keys here.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">Entity</span><h3>customer_id</h3><p>The lookup key online and the join key offline.</p></div>
+      <div class="card cue" data-s="3"><span class="tag">Time</span><h3>ts</h3><p>Makes every value point-in-time aware.</p></div>
+      <div class="card cue" data-s="4"><span class="tag">Function</span><h3>Aggregation</h3><p>Operator + time window, declared, not coded.</p></div>
+      <div class="card cue" data-s="5" style="grid-column:span 2"><p>The notebook wraps this in a get-or-create helper so the job is safely re-runnable, and previews values with <code>compute_features</code>.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 WINDOWS -->
+<section class="scene" id="s5" data-map="fv">
+  <div class="kicker">02 · the seven batch features</div>
+  <h2>Sliding, tumbling, and latest-value</h2>
+  <svg viewBox="0 0 1170 330" style="width:100%">
+    <line x1="40" y1="40" x2="1130" y2="40" class="wire"/>
+    <g fill="var(--mute)">
+      <circle cx="80" cy="40" r="5"/><circle cx="150" cy="40" r="5"/><circle cx="230" cy="40" r="5"/><circle cx="300" cy="40" r="5"/><circle cx="390" cy="40" r="5"/><circle cx="460" cy="40" r="5"/><circle cx="560" cy="40" r="5"/><circle cx="640" cy="40" r="5"/><circle cx="730" cy="40" r="5"/><circle cx="820" cy="40" r="5"/><circle cx="900" cy="40" r="5"/><circle cx="990" cy="40" r="5"/><circle cx="1070" cy="40" r="5"/>
+    </g>
+    <text class="sm" x="40" y="22">transactions over time →</text>
+    <g class="cue" data-s="1">
+      <text class="lbl" x="40" y="100" fill="var(--blue)">Sliding</text>
+      <rect x="160" y="80" width="420" height="26" rx="6" fill="none" stroke="var(--blue)" stroke-width="2.5">
+        <animate attributeName="x" values="160;640;160" dur="6s" repeatCount="indefinite"/></rect>
+      <text class="sm" x="160" y="130">overlapping windows, recomputed every slide (1 day): avg balance 30d, txn count 7d</text>
+    </g>
+    <g class="cue" data-s="2">
+      <text class="lbl" x="40" y="180" fill="var(--green)">Tumbling</text>
+      <rect x="160" y="160" width="300" height="26" rx="6" fill="rgba(0,169,114,.2)" stroke="var(--green)" stroke-width="2"/>
+      <rect x="470" y="160" width="300" height="26" rx="6" fill="rgba(0,169,114,.2)" stroke="var(--green)" stroke-width="2"/>
+      <rect x="780" y="160" width="300" height="26" rx="6" fill="rgba(0,169,114,.2)" stroke="var(--green)" stroke-width="2"/>
+      <text class="sm" x="160" y="210">fixed, non-overlapping buckets: spend 90d</text>
+    </g>
+    <g class="cue" data-s="3">
+      <text class="lbl" x="40" y="260" fill="var(--yellow)">Latest</text>
+      <circle cx="1070" cy="252" r="10" fill="var(--yellow)"/>
+      <text class="sm" x="160" y="258">ColumnSelection, no window: most recent value as of updated_at</text>
+      <text class="sm" x="160" y="280">loyalty tier · risk band · annual income · tenure months</text>
+    </g>
+  </svg>
+  <div class="cols c3 cue" data-s="4" style="flex:none;gap:12px">
+    <div class="card"><span class="pill b">SlidingWindow</span><p><code>cust_avg_balance_30d</code> Avg · <code>cust_txn_count_7d</code> Count</p></div>
+    <div class="card"><span class="pill g">TumblingWindow</span><p><code>cust_spend_90d</code> Sum(amount)</p></div>
+    <div class="card"><span class="pill">ColumnSelection</span><p><code>cust_loyalty_tier</code> · <code>cust_risk_band</code> · <code>cust_annual_income</code> · <code>cust_tenure_months</code></p></div>
+  </div>
+</section>
+
+<!-- 6 MATERIALIZE -->
+<section class="scene" id="s6" data-map="fv,lake,lakebase" data-map-seg="0:fv,lake,lakebase;1:fv,lake;2:fv,lakebase;3:delta,lakebase;4:fv;5:lakebase">
+  <div class="kicker">03_materialize_features.py</div>
+  <h2>Materialize: offline Delta + online Lakebase</h2>
+  <div class="cols c55" style="margin-top:8px">
+    <div>
+      <pre class="code" data-hl="1:1-5;2:4;3:7-10;4:9">
+        fe.materialize_features(
+            features=agg_features,         # 3 windowed aggregations
+            offline_config=OfflineStoreConfig(catalog, schema, "nbo_off"),
+            online_config=OnlineStoreConfig(catalog, schema, "nbo_on", osn),
+            trigger=CronSchedule(quartz_cron_expression="0 0 0 * * ?", timezone_id="UTC"))
+
+        fe.materialize_features(
+            features=attr_features,        # 4 ColumnSelection features
+            online_config=OnlineStoreConfig(catalog, schema, "nbo_on", osn),
+            trigger=TableTrigger())        # re-sync when customers changes
+      </pre>
+    </div>
+    <svg viewBox="0 0 520 420" style="width:100%">
+      <g class="cue" data-s="0"><rect class="box o" x="170" y="10" width="180" height="70" rx="12"/><text class="lbl" x="260" y="52" text-anchor="middle">Feature Views</text></g>
+      <g class="cue" data-s="1"><rect class="box g" x="0" y="180" width="210" height="80" rx="12"/><text class="lbl" x="105" y="215" text-anchor="middle">Offline · Delta</text><text class="sm" x="105" y="240" text-anchor="middle">nbo_off_* · training</text></g>
+      <g class="cue" data-s="2"><rect class="box y" x="300" y="180" width="210" height="80" rx="12"/><text class="lbl" x="405" y="215" text-anchor="middle">Online · Lakebase</text><text class="sm" x="405" y="240" text-anchor="middle">nbo_on_* · serving</text></g>
+      <path class="flow g cue" data-s="1" d="M230,80 C200,130 120,130 105,180"/>
+      <path class="flow cue" data-s="2" d="M290,80 C320,130 400,130 405,180"/>
+      <g class="cue" data-s="5"><rect class="box" x="60" y="310" width="400" height="90" rx="12"/><text class="lbl" x="260" y="345" text-anchor="middle">Gate: wait until every nbo_on_* table has rows</text><text class="sm" x="260" y="372" text-anchor="middle">pipelines are async · 30-min cap · prevents notebook 05 racing ahead</text></g>
+    </svg>
+  </div>
+</section>
+
+<!-- 7 TRAIN -->
+<section class="scene" id="s7" data-map="lake,train" data-map-seg="0:lake,train;1:lake;2:lake,train;3:lake,train;4:fv,lake,train;5:train">
+  <div class="kicker">04_train_ranker.py</div>
+  <h2>Point-in-time training: no peeking ahead</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <svg viewBox="0 0 560 450" style="width:100%">
+      <text class="lbl" x="20" y="24">cust_42 · 30-day average balance</text><text class="sm" x="20" y="44">illustrative values</text>
+      <!-- future shading -->
+      <g class="cue" data-s="3"><rect x="292" y="70" width="248" height="110" rx="8" fill="rgba(255,54,33,.08)" stroke="rgba(255,54,33,.35)" stroke-dasharray="4 4"/><text class="sm" x="530" y="88" text-anchor="end" fill="var(--orange)">after the label: ignored</text></g>
+      <line x1="20" y1="140" x2="540" y2="140" class="wire"/>
+      <g fill="var(--blue)"><circle cx="70" cy="140" r="7"/><circle cx="150" cy="140" r="7"/><circle cx="230" cy="140" r="7"/></g>
+      <g fill="var(--orange)"><circle cx="370" cy="140" r="7"/><circle cx="470" cy="140" r="7"/></g>
+      <g class="sm"><text x="70" y="166" text-anchor="middle">Apr 20</text><text x="150" y="166" text-anchor="middle">May 1</text><text x="230" y="166" text-anchor="middle">May 8</text><text x="370" y="166" text-anchor="middle">May 15</text><text x="470" y="166" text-anchor="middle">May 30</text></g>
+      <g class="lbl" style="font-size:14px"><text x="70" y="122" text-anchor="middle">$4k</text><text x="150" y="122" text-anchor="middle">$5k</text><text x="230" y="122" text-anchor="middle">$6k</text><text x="370" y="122" text-anchor="middle">$20k</text><text x="470" y="122" text-anchor="middle">$22k</text></g>
+      <!-- label moment -->
+      <g class="cue" data-s="1"><line x1="292" y1="62" x2="292" y2="190" stroke="var(--green)" stroke-width="3" stroke-dasharray="6 5"/>
+        <rect x="298" y="192" width="150" height="40" rx="8" fill="var(--panel)" stroke="var(--green)"/><text class="lbl" x="373" y="210" text-anchor="middle" style="font-size:13px">label: May 10</text><text class="sm" x="373" y="225" text-anchor="middle">savings offer accepted</text></g>
+      <!-- wrong way -->
+      <g class="cue" data-s="2"><path d="M470,150 V262" class="wire" style="stroke:var(--orange)"/>
+        <rect x="300" y="262" width="250" height="62" rx="10" fill="var(--panel)" stroke="var(--orange)" stroke-width="2"/>
+        <text class="lbl" x="425" y="287" text-anchor="middle" fill="var(--orange)">✗ Naive join: today's $22k</text><text class="sm" x="425" y="309" text-anchor="middle">learns from the future → fails live</text></g>
+      <!-- right way -->
+      <g class="cue" data-s="3"><circle cx="230" cy="140" r="13" fill="none" stroke="var(--green)" stroke-width="3"/><path d="M230,153 V262" class="wire" style="stroke:var(--green)"/>
+        <rect x="10" y="262" width="270" height="62" rx="10" fill="var(--panel)" stroke="var(--green)" stroke-width="2"/>
+        <text class="lbl" x="145" y="287" text-anchor="middle" fill="var(--green)">✓ Point-in-time join: $6k</text><text class="sm" x="145" y="309" text-anchor="middle">latest value at or before May 10</text></g>
+      <!-- automation + model -->
+      <g class="cue" data-s="4"><rect class="box g" x="10" y="344" width="540" height="40" rx="10"/><text class="lbl" x="280" y="369" text-anchor="middle" style="font-size:14px">create_training_set does this for every feature × every label</text></g>
+      <g class="cue" data-s="5"><rect class="box p" x="10" y="400" width="540" height="40" rx="10"/><text class="lbl" x="280" y="425" text-anchor="middle" style="font-size:14px">LightGBM → fe.log_model → nbo_ranker @prod (baseline)</text></g>
+    </svg>
+    <div>
+      <pre class="code" data-hl="4:3-6;5:8-12">
+        features = [gf(n) for n in ["cust_avg_balance_30d", "cust_spend_90d",
+                    "cust_txn_count_7d", "cust_loyalty_tier", "cust_risk_band"]]
+        labels = spark.table("labels").withColumn("updated_at", F.col("ts"))
+        training_set = fe.create_training_set(   # as-of join on each label's ts
+            df=labels, features=features, label="accepted",
+            exclude_columns=["record_id", "customer_id", "ts", "updated_at"])
+
+        with mlflow.start_run(run_name="nbo_ranker"):
+            model.fit(Xtr, ytr)            # LightGBM in an sklearn Pipeline
+            fe.log_model(model=model, artifact_path="ranker",
+                flavor=mlflow.sklearn, training_set=training_set,
+                registered_model_name=f"{catalog}.{schema}.nbo_ranker")
+      </pre>
+      <div class="card cue" data-s="5" style="margin-top:12px"><p><b>Baseline only.</b> <code>nbo_ranker</code> proves the offline path. The served model is built next, in notebook 05.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 REQUEST SOURCE -->
+<section class="scene" id="s8" data-map="fv,train" data-map-seg="0:train,serve;1:fv,lakebase;2:app;3:app;4:fv;5:lake,train">
+  <div class="kicker">05_deploy_ranking_endpoint.py · features</div>
+  <h2>Customer features + request-time features</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <pre class="code" data-hl="1:1-3;2:5-11;3:5,7-11;4:12;5:14-16">
+      CUST = ["cust_avg_balance_30d", "cust_spend_90d", "cust_txn_count_7d",
+              "cust_loyalty_tier", "cust_risk_band",
+              "cust_annual_income", "cust_tenure_months"]        # 7 looked up online
+
+      req = RequestSource(schema=[
+          FieldDefinition(name="offer_id", data_type=ScalarDataType.STRING),
+          FieldDefinition(name="product_category", data_type=ScalarDataType.STRING),
+          FieldDefinition(name="base_reward", data_type=ScalarDataType.DOUBLE),
+          FieldDefinition(name="tier_requirement", data_type=ScalarDataType.INTEGER),
+          FieldDefinition(name="ctx_goal", data_type=ScalarDataType.STRING),
+          # ctx_credit, ctx_income, ctx_card_spend, ...
+          FieldDefinition(name="ctx_session_cat_views", data_type=ScalarDataType.INTEGER)])
+
+      # passthrough: one ColumnSelection per request column (name == column)
+      fe.create_feature(source=req, function=ColumnSelection(column=c),
+                        catalog_name=catalog, schema_name=schema, name=c)
+    </pre>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="card cue" data-s="1" style="border-left:4px solid var(--blue)"><span class="tag">7 · from Lakebase</span><p>Profile + transaction windows, looked up by <code>customer_id</code>.</p></div>
+      <div class="card cue" data-s="2" style="border-left:4px solid var(--yellow)"><span class="tag">4 · offer fields</span><p><code>offer_id</code>, <code>product_category</code>, <code>base_reward</code>, <code>tier_requirement</code></p></div>
+      <div class="card cue" data-s="3" style="border-left:4px solid var(--yellow)"><span class="tag">5 · visitor context</span><p><code>ctx_goal</code>, <code>ctx_credit</code>, <code>ctx_income</code>, <code>ctx_card_spend</code>, <code>ctx_session_cat_views</code></p></div>
+      <div class="card cue" data-s="5"><p>Same <code>create_training_set</code> call, now over 7 + 9 features. <code>offer_id</code> is kept out of the model inputs so no single offer dominates.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 MODEL + GATES + ENDPOINT -->
+<section class="scene" id="s9" data-map="train,serve" data-map-seg="0:train;1:train;2:train;3:serve;4:serve;5:serve">
+  <div class="kicker">05 · model, gates, endpoint</div>
+  <h2>Score, gate quality, deploy the endpoint</h2>
+  <div class="cols c55" style="margin-top:6px">
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <pre class="code" data-hl="1:1-3">
+        class ProbaLGBM(LGBMClassifier):
+            def predict(self, X, **kwargs):
+                return self.predict_proba(X, **kwargs)[:, 1]   # P(accept)
+      </pre>
+      <pre class="code" data-hl="3:1-2;4:4-7">
+        served = [ServedEntityInput(entity_name=MODEL, entity_version=v,
+                   workload_size="Small", scale_to_zero_enabled=True)]
+        w.serving_endpoints.create(name="nbo-ranker-online",
+            route_optimized=True,
+            config=EndpointCoreConfigInput(name=ENDPOINT, served_entities=served))
+        w.serving_endpoints.wait_get_serving_endpoint_not_updating(name=ENDPOINT)
+      </pre>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="card cue" data-s="1"><span class="tag">Why ProbaLGBM</span><p>Plain <code>predict</code> returns 0/1, so all 40 offers would tie. Returning the probability gives a real ranking.</p></div>
+      <div class="card cue" data-s="2"><span class="tag">Quality gates before registering</span>
+        <ul class="pts" style="font-size:15px"><li>validation AUC ≥ 0.70</li><li>no category #1 for &gt; 50% of customers</li><li>OfferMatch goal hit rate ≥ 0.60</li><li>credit / income / spend inputs switch the top product ≥ 20%</li></ul></div>
+      <div class="card cue" data-s="3" style="border-color:var(--purple)"><span class="tag">UC model</span><p><code>nbo_ranker_online@prod</code> → endpoint <code>nbo-ranker-online</code>, route-optimized, Small, scale-to-zero.</p></div>
+      <div class="card cue" data-s="5"><p>Grants <code>CAN_QUERY</code> to the query service principal from the <code>nbo</code> secret scope.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 10 REQUEST FLOW -->
+<section class="scene" id="s10" data-map="lakebase,serve,app" data-map-seg="0:app,serve;1:serve;2:lakebase,serve;3:serve,app;4:app,serve">
+  <div class="kicker">05 · how a request is served</div>
+  <h2>Request sends IDs, endpoint adds features</h2>
+  <svg viewBox="0 0 1170 300" style="width:100%">
+    <g class="cue" data-s="0"><rect class="box o" x="0" y="90" width="230" height="110" rx="14"/><text class="lbl" x="115" y="128" text-anchor="middle">App / client</text><text class="sm" x="115" y="152" text-anchor="middle">40 rows: customer_id</text><text class="sm" x="115" y="172" text-anchor="middle">+ offer fields + ctx_*</text></g>
+    <g class="cue" data-s="1"><rect class="box p" x="380" y="90" width="260" height="110" rx="14"/><text class="lbl" x="510" y="128" text-anchor="middle">nbo-ranker-online</text><text class="sm" x="510" y="152" text-anchor="middle">route-optimized · data plane</text><text class="sm" x="510" y="172" text-anchor="middle">feature lookup + ProbaLGBM</text></g>
+    <g class="cue" data-s="2"><rect class="box y" x="420" y="230" width="180" height="60" rx="12"/><text class="lbl" x="510" y="266" text-anchor="middle">Lakebase nbo_on_*</text></g>
+    <g class="cue" data-s="3"><rect class="box g" x="800" y="90" width="300" height="110" rx="14"/><text class="lbl" x="950" y="128" text-anchor="middle">40 scores → ranked list</text><text class="sm" x="950" y="152" text-anchor="middle">app sorts, applies goal and</text><text class="sm" x="950" y="172" text-anchor="middle">eligibility filters</text></g>
+    <path class="flow cue" data-s="0" d="M230,145 L380,145"/>
+    <path class="flow b cue" data-s="2" d="M510,200 L510,230"/>
+    <path class="flow g cue" data-s="3" d="M640,145 L800,145"/>
+    <circle class="packet cue" data-s="1" r="7" fill="var(--orange)" style="offset-path:path('M230,145 L380,145 L640,145 L800,145');--dur:2.5s"/>
+  </svg>
+  <pre class="code cue" data-s="4" data-hl="4:1-5">
+    recs = [{"customer_id": cid, "offer_id": o.offer_id, "product_category": o.product_category,
+             "base_reward": o.base_reward, "tier_requirement": o.tier_requirement,
+             "ctx_goal": "none", "ctx_credit": "good", "ctx_income": 85000.0,
+             "ctx_card_spend": 1500.0, "ctx_session_cat_views": 0} for o in offers]
+    preds = w.serving_endpoints_data_plane.query(name="nbo-ranker-online", dataframe_records=recs).predictions
+  </pre>
+</section>
+
+<!-- 11 BENCHMARK + DASHBOARD -->
+<section class="scene" id="s11" data-map="serve">
+  <div class="kicker">benchmark · dashboard</div>
+  <h2>Measure it: latency benchmark and AI/BI dashboard</h2>
+  <div class="cols c3" style="margin-top:12px">
+    <div class="card cue" data-s="0"><span class="tag">benchmark notebook</span><h3>Serving latency</h3><p>100 requests, each scoring the full 40-offer catalog against <code>nbo-ranker-online</code>. 12 warm-up requests first.</p></div>
+    <div class="card cue" data-s="1"><span class="tag">Auth</span><h3>Downscoped OAuth</h3><p>Service principal <code>client_credentials</code> token scoped to <code>query_inference_endpoint</code>, the route-optimized query path.</p></div>
+    <div class="card cue" data-s="2"><span class="tag">Output</span><h3>p50 · p95 · p99</h3><p>Written to <code>part1_latency_results</code>. Freshness section is off in Part 1 (<code>run_freshness=false</code>).</p></div>
+  </div>
+  <div class="card cue" data-s="3" style="margin-top:16px;border-color:var(--orange)"><span class="tag">AI/BI Dashboard · dashboards/nbo_dashboard.json</span><p>Serving-latency percentiles · offer acceptance by loyalty tier · offer mix by product category · benchmark detail for the online feature-read and ranking path. Deployed by the bundle and bound to your catalog, schema and SQL warehouse.</p></div>
+</section>
+
+<!-- 12 RECAP -->
+<section class="scene" id="s12" data-map="all" data-map-seg="0:all;1:fv;2:lake,lakebase;3:train;4:lakebase,serve">
+  <div class="kicker">Part 1 recap</div>
+  <h1>Batch foundation in place</h1>
+  <div class="cols c4" style="margin-top:22px;flex:none;gap:14px">
+    <div class="card cue" data-s="1"><big class="stat">7</big><p>batch features: sliding, tumbling, latest-value</p></div>
+    <div class="card cue" data-s="2"><big class="stat">2</big><p>stores from one definition: offline Delta, online Lakebase</p></div>
+    <div class="card cue" data-s="3"><big class="stat">PIT</big><p>point-in-time training, logged with feature metadata</p></div>
+    <div class="card cue" data-s="4"><big class="stat">1</big><p>route-optimized endpoint doing its own feature lookup</p></div>
+  </div>
+  <div class="cue" data-s="4" style="margin-top:30px;display:flex;justify-content:center">
+    <a class="card" href="03-part2-realtime.html" style="text-decoration:none;color:inherit;min-width:380px"><span class="tag">Next</span><h3>3 · Part 2: Real-time with Kafka →</h3></a>
+  </div>
+</section>
+
+</div>
+<div id="start"><div class="play"></div><h1>Part 1 · Batch Feature Views</h1><p>~10 min · narrated · Space to play/pause · ← → scenes · J −5s · L +10s · S scene list · F full screen · C captions</p></div>
+</div>
+</div>
+<footer>
+  <div id="cap"></div>
+  <div class="bar">
+    <button id="sideBtn" title="Toggle scene list (S)">☰</button><button id="prev" title="Previous scene">⏮</button><button id="play" class="main" title="Play/Pause">▶</button><button id="next" title="Next scene">⏭</button><button id="back10" title="Back 5 s (J)">↺ 5s</button><button id="fwd10" title="Forward 10 s (L)">10s ↻</button><div class="rateWrap"><button id="rate" title="Playback speed">1×</button><div id="rateMenu" class="menu" hidden><button data-r="1.5">1.5×</button><button data-r="1.25">1.25×</button><button data-r="1" class="sel">1×</button><button data-r="0.85">0.85×</button></div></div><button id="fs" title="Full screen (F)">⛶</button>
+    <div id="prog"><div class="fill"></div></div><span id="time"></span>
+    <button id="cc" title="Captions">CC</button>
+  </div>
+</footer>
+</div>
+<audio id="aud" src="__AUDIO__" preload="auto"></audio>
+<script type="application/json" id="narration">
+{
+ "scenes": [
+  {
+   "id": "s1",
+   "title": "Scope and job",
+   "say": [
+    "Part one builds the batch foundation of the Next Best Offer accelerator, as a single Lakeflow Job.",
+    "The job starts with setup, then generates synthetic banking data.",
+    "Next it defines the batch Feature Views, and materializes them to an offline store and an online store.",
+    "Then it trains a ranker on point-in-time correct data, and deploys a route-optimized online ranking endpoint.",
+    "The last task benchmarks serving latency.",
+    "Every task is a serverless notebook. The chain lives in part one job dot yaml, and its parameters, catalog, schema, online store name, and endpoint name, come from the bundle variables in databricks dot yaml."
+   ]
+  },
+  {
+   "id": "s2",
+   "title": "00 · Setup",
+   "say": [
+    "Notebook zero zero is setup.",
+    "It confirms that the target catalog already exists, by default fins industry solutions, on standard storage. Most users cannot create catalogs, so creating one is opt-in through a widget.",
+    "It then creates a per-user schema, named NBO underscore your user name, so several people can deploy into a shared workspace without collisions.",
+    "Finally, it creates a Lakebase online store called NBO, with capacity CU_1. Lakebase is managed Postgres, and it will hold every online feature table, batch and streaming. That single-store rule matters later, because a serving endpoint must read all of a model's features from one store."
+   ]
+  },
+  {
+   "id": "s3",
+   "title": "01 · Synthetic data",
+   "say": [
+    "Notebook zero one generates the data, deterministically.",
+    "It creates one hundred thousand customers and an offer catalog of forty products.",
+    "Then five million transactions, and more than twenty million website and app session events.",
+    "Finally, four hundred thousand labels. Each label records whether a customer accepted a specific offer at a specific time, between May and June twenty twenty-five.",
+    "Every random column is derived from an xxhash64 of an ID and a salt, so each run produces exactly the same data. Acceptance itself follows a logistic model of tier and category fit, latent need, the stated goal, and recent website clicks.",
+    "Because the labels are driven by real signals, a good feature pipeline can learn them, and a leaky one would look suspiciously good."
+   ]
+  },
+  {
+   "id": "s4",
+   "title": "02 · Anatomy of a Feature",
+   "say": [
+    "Notebook zero two defines the batch features. Each feature is four things: a source, an entity, a timeseries column, and a function.",
+    "The source is a Delta table source, here the transactions table with a filter that keeps positive amounts. Notice the source carries no keys.",
+    "The entity is customer ID. It is the lookup key when serving online, and the join key when building training data.",
+    "The timeseries column, t s, makes every feature value point-in-time aware.",
+    "And the function is declared, not coded: an aggregation of an operator, like average balance, over a time window, like thirty days sliding by one day. Create feature registers it in Unity Catalog.",
+    "The notebook wraps each call in a get-or-create helper, so the job can be re-run safely, and previews values with compute features."
+   ]
+  },
+  {
+   "id": "s5",
+   "title": "02 · Window types",
+   "say": [
+    "Part one registers seven batch features, using three function styles.",
+    "Sliding windows overlap and are recomputed at every slide. Average balance over thirty days, and transaction count over seven days, both slide daily.",
+    "Tumbling windows are fixed buckets that never overlap. Total spend over ninety days uses a tumbling window.",
+    "Column selection has no window at all. It returns the latest value as of the updated at column: loyalty tier, risk band, annual income, and tenure in months.",
+    "So, three aggregations over transactions, and four attributes from the customers table."
+   ]
+  },
+  {
+   "id": "s6",
+   "title": "03 · Materialize",
+   "say": [
+    "Notebook zero three materializes the features, and this is where one definition becomes two stores.",
+    "The three windowed aggregations go to an offline Delta table set, prefixed NBO off, used for training.",
+    "The same call also writes them to the Lakebase online store, prefixed NBO on, on a daily cron schedule at midnight UTC, with an initial backfill.",
+    "The four column selection features go online only. They use a table trigger, so they re-sync whenever the customers table changes.",
+    "Materialize features is not idempotent, so the notebook first checks for existing materializations in this exact store.",
+    "Then it waits. The pipelines are provisioned asynchronously, so the notebook blocks, for up to thirty minutes, until every online table has rows. Without this gate, notebook zero five would fail with a missing feature table."
+   ]
+  },
+  {
+   "id": "s7",
+   "title": "04 · Point-in-time training",
+   "say": [
+    "Notebook zero four builds the training data, and it follows one rule: never let the model see the future.",
+    "Every label is a moment in the past. For example, on May tenth, customer forty-two was shown a savings offer, and accepted it.",
+    "A naive join would attach today's feature values, like a twenty-two thousand dollar balance that only appeared after May tenth. The model would learn from the future, look great in training, and then fail in production.",
+    "A point-in-time join fixes this. For each label, it takes the latest feature value at or before the label's time, here the six thousand dollar balance from May eighth, and ignores everything after.",
+    "Create training set does this automatically, for every feature and every label, using the timeseries column declared on each feature. There is no hand-written window logic.",
+    "Then a LightGBM ranker is trained, and fe dot log model registers it in Unity Catalog as NBO ranker, with the prod alias. It is the offline baseline. The model that is actually served is built next, in notebook zero five."
+   ]
+  },
+  {
+   "id": "s8",
+   "title": "05 · Request-time features",
+   "say": [
+    "Notebook zero five builds and deploys the served model. It combines two kinds of inputs.",
+    "First, seven customer features, the full batch set, which the endpoint will look up from Lakebase by customer ID.",
+    "Second, nine request-time columns, declared as a request source. Four describe the offer: offer ID, category, base reward, and tier requirement.",
+    "Five describe the visitor right now: their goal, credit band, income, card spend, and the number of clicks in this offer's category during the current web session.",
+    "Each request column gets a pass-through column selection feature with the same name. That makes request data a first-class feature, so training and serving use one schema.",
+    "The training set is built the same way as before, over seven plus nine features. The offer ID is kept out of the model inputs, so no single offer can dominate the ranking."
+   ]
+  },
+  {
+   "id": "s9",
+   "title": "05 · Model, gates, endpoint",
+   "say": [
+    "Three details make this model production ready.",
+    "First, a small subclass called ProbaLGBM overrides predict to return the acceptance probability. A plain classifier returns zero or one, and all forty offers would tie.",
+    "Second, quality gates run before registering. Validation AUC must be at least zero point seven, no single category may rank first for more than half of the customers, the goal hit rate must reach sixty percent, and changing the visitor's inputs must actually change the top offer.",
+    "Third, the model is registered as NBO ranker online, with the prod alias, and deployed to a route-optimized endpoint called NBO ranker online. It runs on a small workload that scales to zero.",
+    "The notebook waits until the endpoint is ready, and asserts that route optimization is really enabled.",
+    "It also grants can query to the query service principal stored in the NBO secret scope."
+   ]
+  },
+  {
+   "id": "s10",
+   "title": "05 · Serving a request",
+   "say": [
+    "Here is what happens on each request. The client sends forty rows, one per offer, each with the customer ID, the offer fields, and the visitor context.",
+    "The route-optimized endpoint receives them on the data plane.",
+    "Because the model was logged with feature metadata, the endpoint automatically looks up the seven customer features in the Lakebase online tables. The client never sends them.",
+    "The model scores all forty rows. The app sorts them, applies goal and eligibility filters, and shows the ranked list.",
+    "In code, that is one call to the data plane query API, with forty data frame records."
+   ]
+  },
+  {
+   "id": "s11",
+   "title": "Benchmark and dashboard",
+   "say": [
+    "The final task measures serving latency. The benchmark sends one hundred requests, each scoring the full forty offer catalog, after twelve warm-up calls.",
+    "It authenticates with a service principal token, downscoped to query inference endpoint, which is the path route-optimized endpoints require.",
+    "It reports p50, p95, and p99 latency, and writes them to the part one latency results table. The freshness section stays off in part one, since there is no Kafka yet.",
+    "Those results feed the AI/BI dashboard. It shows serving latency percentiles, acceptance by loyalty tier, the offer mix by category, and benchmark detail for the feature read and ranking path. The bundle deploys it and binds it to your catalog, schema, and SQL warehouse."
+   ]
+  },
+  {
+   "id": "s12",
+   "title": "Recap",
+   "say": [
+    "Let's recap part one.",
+    "Seven batch features, defined with sliding, tumbling, and latest-value functions.",
+    "Two stores from one definition: offline Delta for training, and online Lakebase for serving.",
+    "Point-in-time training, with the model logged together with its feature metadata.",
+    "And a route-optimized endpoint that looks up its own features. In part two, we add live behavior from Kafka to the very same store."
+   ]
+  }
+ ]
+}
+</script>
+<script>window.TIMING = /*TIMING*/null;</script>
+<!--PLAYER_JS-->
+</body></html>
